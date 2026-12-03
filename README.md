@@ -16,7 +16,7 @@ The workflow has three stages; each can be run on its own (`snakemake detect | a
    - **HGT classification:** taxonomic discordance at seven ranks, union-find grouping, and taxonomy-based donor–recipient inference.
    - **Annotation:** CARD, mobileOG-db and RIPDB (all optional).
    - **Junction features:**
-     - The two copies of each shared region are aligned, so the shared segment ends where the contigs stop matching, not at ORF boundaries.
+     - The two copies of each shared region are aligned, so the shared segment ends where the contigs stop matching, not at ORF boundaries. Hits are split at large indels and collinear pieces are chained; pairs that cannot be aligned keep their ORF ends and are marked unrefined (see `docs/features.md`).
      - The ends of each segment are its breakpoints. For each one the workflow records the contig's own sequence next to it (the flank) and the contig with the segment removed (the empty site).
 2. **Assess** (per sample): maps every sample's reads to the whole catalogue (competitive mapping) and counts reads at each feature.
    - **Junction reads:** reads spanning a breakpoint, and read pairs bridging it.
@@ -45,9 +45,16 @@ Within a group, at timepoint *t* (`scripts/insitu.py`):
   - it was not present in any prior compartment at an earlier timepoint (partial evidence does not count as seen before);
   - it is not present in another compartment at *t*, which rules out same-day import (e.g. influent → effluent).
 - **Donor first:** the other contig's segment was present at an earlier timepoint; this is what gives the direction. If both appear at *t*, the event is reported with direction `unresolved`.
+- **Segment ends:** events whose segment could not be aligned (`refined = False`) are left out by default (`call.unrefined`), because their breakpoints sit at ORF ends inside shared sequence.
 - **Lineage:** HGT is between lineages. Events whose recipient and donor contigs have the same lineage are never reported. By default (`call.lineage_filter: discordant`), the lineages must also be known to differ at some rank. Removed events go to `insitu_excluded.tsv`.
 - **Tier:** `A` if the recipient's segment was confidently absent at the previous timepoint; `B` if it was partial there (some junction reads), or undetermined (immigration or below detection).
 - **Persistence:** whether the segment is still present at the next timepoint.
+
+## Quick start on your own toy data
+
+See **`docs/quickstart.md`**: build a catalogue from a few assemblies, write a sample sheet, and run
+everything with `config/toy.yaml` (no GTDB needed). To check the install first, run the simulated
+study: `python .tests/run_sim.py --use-conda`.
 
 ## Installation
 
@@ -88,7 +95,8 @@ Edit `config/config.yaml`. The essentials:
 |---|---|
 | `catalogue` | catalogue FASTA |
 | `samples` | sample sheet (empty: detect only) |
-| `gtdb_db` | mmseqs-formatted GTDB database (required for detect taxonomy) |
+| `gtdb_db` | mmseqs-formatted GTDB database (taxonomy, get_hgt, lineage filter). Empty = no taxonomy (toy runs; needs `call.use_taxonomy: false`, `call.lineage_filter: none`) |
+| `features.max_gap`, `features.max_indel` | chaining of alignment pieces into one shared segment |
 | `ripdb`, `mobileog`, `card` | protein databases for annotation (each optional) |
 | `assess.short_aligner` | `strobealign` (default) or `bwa-mem2` |
 | `assess.short_read_length` | read length the strobealign index is built for |
@@ -97,6 +105,7 @@ Edit `config/config.yaml`. The essentials:
 | `call.min_reads`, `call.alpha`, `call.absent_fraction` | detection limit: ≥ *k* junction reads per boundary; absent when P(< *k* reads \| carried) ≤ α |
 | `call.min_boundaries`, `call.contig_min_breadth`, `call.contig_breadth_ratio` | present needs this many boundaries (2 = internal regions) and the host contig's own sequence covered |
 | `call.lineage_filter` | `discordant` (default), `not_same` or `none`: which events to keep by recipient/donor lineage |
+| `call.unrefined` | `exclude` (default) or `keep`: events whose segment ends were not placed by alignment |
 
 Every key is documented in the file and validated against `workflow/schemas/`.
 
@@ -125,7 +134,8 @@ Any config key can be overridden on the command line, e.g. `--config catalogue=c
 |---|---|
 | `results/detect/<name>.hgt/` | HGT tables per rank and criterion, groups, group report, donor–recipient pairs |
 | `results/detect/<name>-{card,mobileog,ripdb}.tsv` | annotations |
-| `results/detect/<name>.features/events.tsv` | one row per region pair: refined shared segment and breakpoints on each contig |
+| `results/detect/<name>.features/events.tsv` | one row per region pair: refined shared segment and breakpoints on each contig, `refined`, `n_hits`, `capped_1/2` |
+| `results/detect/<name>.features/summary.tsv` | refined / unrefined / chained / window-capped counts (check this first) |
 | `results/detect/<name>.features/breakpoints.tsv`, `flanks.bed`, `empty_sites.tsv`, `junctions.fa`, `contigs.bed` | the features assess counts reads at (see `docs/features.md`) |
 | `results/assess/<sample>/<sample>.bam` | reads mapped to the catalogue |
 | `results/assess/<sample>/<sample>.breakpoint_counts.tsv` | spanning reads, bridging pairs and flank depth per breakpoint |
@@ -135,7 +145,7 @@ Any config key can be overridden on the command line, e.g. `--config catalogue=c
 | `results/call/states.tsv` | present / partial / absent / undetermined per observation and segment, with reads per boundary, contig state, expected reads (λ) and carrier fraction |
 | `results/call/segments.tsv`, `event_segments.tsv` | segment definitions and which segments make up each event |
 | `results/call/insitu_events.tsv` | in situ HGT events: recipient, donor, direction, tier, persistence, lineages and their relation |
-| `results/call/insitu_excluded.tsv` | events removed by the lineage filter, with the reason |
+| `results/call/insitu_excluded.tsv` | events removed by the unrefined or lineage filter, with the reason |
 
 ## Testing
 
@@ -155,6 +165,7 @@ kairos-lr/
 ├── Snakefile                  # entry point; config, sample sheet, targets
 ├── config/
 │   ├── config.yaml
+│   ├── toy.yaml               # overlay for small runs without GTDB
 │   └── samples.example.tsv
 ├── workflow/
 │   ├── rules/                 # orf_calling, clustering, hgt_detection, taxonomy,
@@ -167,7 +178,8 @@ kairos-lr/
 ├── slurm/                     # sbatch scripts: driver job, single-node job
 ├── tests/                     # unit tests (pytest)
 ├── .tests/                    # simulated study (make_sim_data.py, run_sim.py)
-├── docs/
+├── CLAUDE.md                  # orientation for coding agents (points to docs/handoff.md)
+├── docs/                      # quickstart, handoff, features, testing, spikein
 └── environment.yml            # Snakemake launcher env
 ```
 

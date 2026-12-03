@@ -24,13 +24,12 @@ REPO = os.path.dirname(HERE)
 
 def run(outdir, use_conda, short_aligner, extra):
     subprocess.run([sys.executable, os.path.join(HERE, "make_sim_data.py"), outdir], check=True)
-    open(os.path.join(outdir, "gtdb"), "w").close()     # detect taxonomy is not run here
     with open(os.path.join(outdir, "sim_config.yaml"), "w") as f:
         f.write(f"call:\n  use_taxonomy: false\n  lineage_filter: none\nassess:\n  short_aligner: {short_aligner}\n")
     cmd = ["snakemake", "assess", "call", "-s", os.path.join(REPO, "Snakefile"), "-d", outdir,
            "--configfile", os.path.join(REPO, "config", "config.yaml"),
            os.path.join(outdir, "sim_config.yaml"),
-           "--config", "catalogue=catalogue.fa", "samples=samples.tsv", "gtdb_db=gtdb",
+           "--config", "catalogue=catalogue.fa", "samples=samples.tsv", "gtdb_db=",
            "ripdb=", "card=", "threads=2", "cluster_method=easy-linclust", "sort_mem_mb=128",
            "-c", "2", "--quiet", "all", *extra]
     if use_conda:
@@ -64,6 +63,10 @@ def check(outdir):
             failures.append(msg)
 
     expect(len(bps) == 6 and len(es) == 3, f"6 breakpoints and 3 empty sites ({len(bps)}, {len(es)})")
+    summ = pd.read_csv(os.path.join(feat, "summary.tsv"), sep="\t").set_index("metric")["value"]
+    expect(int(summ["unrefined"]) == 0 and int(summ["window_capped"]) == 0,
+           f"features: every event refined, none capped (unrefined {summ['unrefined']}, "
+           f"capped {summ['window_capped']})")
     # split-read evidence: from SA tags (bwa-mem2) or the second pass (strobealign)
     R = e.set_index(["sample", "contig"])[["empty_split", "empty_remap"]].sum(axis=1)
     expect(R["t1_short", "asm1_host1"] >= 3, f"t1_short: empty-site split reads "
@@ -105,6 +108,9 @@ def check(outdir):
     cf = st.set_index(["timepoint", "contig"])["carrier_frac_depth"][2, "asm1_host1"]
     expect(0.3 <= cf <= 0.75, f"t2: host1 carrier fraction ~0.5 ({cf})")
 
+    evs = pd.read_csv(os.path.join(call, "event_segments.tsv"), sep="\t")
+    expect({"refined", "capped_1", "capped_2"} <= set(evs.columns),
+           "event_segments.tsv carries refined / capped from events.tsv")
     ev = pd.read_csv(os.path.join(call, "insitu_events.tsv"), sep="\t")
     expect(len(ev) == 1, f"one in situ event ({len(ev)})")
     if len(ev) == 1:

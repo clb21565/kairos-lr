@@ -15,7 +15,27 @@ into **regions** (`kairos_region_metadata.tsv`). Each region has a `region_type`
 
 `build_features.py` aligns the two regions of each pair (minimap2 asm5, ±`features.window` bp).
 The **shared segment** then ends where the two contigs actually stop matching, not at ORF
-boundaries. On each contig, a segment ending more than `features.min_flank` bp from the contig
+boundaries. This is the *refinement*:
+
+1. Each minimap2 hit is split at any insertion or deletion longer than `features.max_indel`
+   (200 bp). asm5 aligns straight through a large insertion in one copy (e.g. an IS:
+   `2996M1500I2006M`); as one hit its identity falls below `min_identity` and the pair would be
+   lost. Each piece's identity is counted from the sequences.
+2. Pieces below `features.min_identity` (0.95) are dropped.
+3. The rest are **chained**: same strand, moving forward on both contigs, at most
+   `features.max_gap` (1000) bp apart on either contig, and the two gaps differing by at most
+   `max_indel`. This bridges a divergent stretch or a small indel inside the shared segment, where
+   minimap2 returns two hits. A bigger insertion in one copy is a real structural difference,
+   so the segment ends there.
+4. The chain that covers most of both regions is kept. Its ends are the segment ends.
+
+If no piece passes, the pair keeps its ORF-based coordinates and is marked `refined = False`.
+Those ends are usually inside the shared sequence, so the call stage leaves these events out
+by default (`call.unrefined: exclude`).
+
+A segment end that sits on the edge of the alignment window (and not at the contig end) is
+**capped**: the contigs may keep matching beyond it. `capped_1/2` flag it; raise
+`features.window` if `summary.tsv` shows many. On each contig, a segment ending more than `features.min_flank` bp from the contig
 end gets a **breakpoint** there, where shared sequence meets the contig's own sequence:
 
 ```
@@ -30,6 +50,12 @@ An internal region has two breakpoints. A region that reaches a contig end has o
 
 ### `events.tsv`: one row per region pair
 
+Every distinct region pair in `kairos_region_overlaps.tsv` becomes an event, whatever its
+taxonomy. `get_hgt` (criteria 1 and 2) reads the same region files but its output is not used
+downstream: taxonomy comes back only in the in situ lineage filter. Join the two on
+`region_idx_1/2` (the `.hgt/` tables have one row per shared ORF pair, so compare distinct region
+pairs, not rows).
+
 | column | meaning |
 |---|---|
 | `event_id` | `EV…` |
@@ -41,6 +67,9 @@ An internal region has two breakpoints. A region that reaches a contig end has o
 | `identity` | matches / alignment length of the shared segment |
 | `shared_len` | segment length on contig 1 |
 | `refined` | `False`: no alignment passed `min_identity`, so ORF coordinates were kept |
+| `n_hits` | alignment pieces chained into the segment (0 if not refined) |
+| `max_gap` | largest gap bridged between two pieces (bp; negative = they overlap) |
+| `capped_1/2` | segment end(s) on contig *i* that sit on the alignment window edge: `L`, `R`, `LR` or empty |
 | `region_type_1/2` | region type from regions-v2 |
 
 ### `breakpoints.tsv`: one row per breakpoint
@@ -98,6 +127,14 @@ It is used only by `count_features.py --junctions`, for short reads when
 The BP windows are competitive decoys. A clipped read that really belongs to the carrier
 junction lands on its BP window and is not counted as empty. Long reads don't need this file,
 because minimap2 reports the deletion or split alignment directly (`empty_split`).
+
+### `summary.tsv`: metric, value, note
+
+How well the refinement worked: `events`, `refined`, `unrefined`, `chained` (more than one piece),
+`window_capped`, the median identity and shared length, and the numbers of breakpoints and empty
+sites. The same lines are in `build_features.log`. Check this first on a new catalogue: many
+unrefined events mean the regions are not really shared at `min_identity`; many capped events
+mean `features.window` is too small.
 
 ### `contigs.bed`: contig, start, end
 
@@ -199,8 +236,12 @@ junctions (MAPQ 0) are not counted. They are reported separately as `n_window_ti
 ### `insitu_events.tsv`
 
 - A recipient or donor must be `present` at the timepoints that define the event.
-- A segment that was `partial` earlier counts as **seen**, so it can't be called new later.
+- `partial` never counts as seen before: a segment that was `partial` earlier can still be
+  called new later (it only lowers the tier to B).
 - A `partial` donor never gives a direction.
+- Events with `refined = False` go to `insitu_excluded.tsv` (reason `unrefined`) unless
+  `call.unrefined: keep`. Every event reports `refined`, and `recipient_capped` /
+  `donor_capped` (the segment's `capped` flag on that contig).
 - With taxonomy, events are filtered on `lineage_relation`, the relation between the
   recipient and donor contigs' lineages:
   - `discordant`: both are named at some rank and the names differ there (`discordant_rank`).
@@ -216,7 +257,8 @@ junctions (MAPQ 0) are not counted. They are reported separately as `n_window_ti
 - `not_same` also keeps unresolved events.
 - `none` keeps every event.
 
-Removed events are written to `insitu_excluded.tsv`, with a `reason` column.
+Removed events are written to `insitu_excluded.tsv`, with a `reason` column (`unrefined`,
+`lineage_same`, `lineage_unresolved`, …).
 
 Other columns:
 

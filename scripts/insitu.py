@@ -24,7 +24,12 @@ each contig is tried as the recipient. Within a group, at timepoint t:
      (could be immigration or below detection) or not observed there.
   4. Persistence: whether the segment is still present in an observed compartment at the next
      timepoint (yes / partial / no / undetermined / NA).
-  5. Lineage (--contig-taxonomy): HGT is between lineages, so events whose two contigs have the
+  5. Segment ends (--unrefined): build_features could not align some region pairs (events.tsv
+     refined False) and kept the ORF ends, which usually lie inside the shared sequence, so
+     junction reads there prove nothing. exclude (default) moves those events to --excluded
+     (reason unrefined); keep calls them like the rest. Every event reports refined, and
+     recipient_capped / donor_capped (segment end on the alignment window edge: L, R or LR).
+  6. Lineage (--contig-taxonomy): HGT is between lineages, so events whose two contigs have the
      same lineage are never reported. --lineage-filter discordant (default) keeps only events
      whose contigs are classified and differ at some rank; not_same also keeps events whose
      lineages cannot be compared (unclassified, or identical as far as both go); none keeps all.
@@ -66,8 +71,11 @@ def parse_args(argv=None):
                         help="mmseqs taxonomy TSV for the catalogue contigs (assignRes2.tsv), optional")
     parser.add_argument("--lineage-filter", choices=["discordant", "not_same", "none"], default="discordant",
                         help="which events to keep by lineage relation (needs --contig-taxonomy)")
+    parser.add_argument("--unrefined", choices=["exclude", "keep"], default="exclude",
+                        help="events whose segment ends were not placed by alignment (refined False)")
     parser.add_argument("--out", required=True, help="insitu_events.tsv")
-    parser.add_argument("--excluded", default="", help="events removed by the lineage filter, with reason")
+    parser.add_argument("--excluded", default="",
+                        help="events removed by the unrefined or lineage filter, with the reason")
     return parser.parse_args(argv)
 
 
@@ -236,6 +244,9 @@ def call_group(g, st, ev, observed, prior, seg_contig):
                 "donor_contig": seg_contig[don], "donor_segment": don,
                 "donor_last_t": donor_last[0], "donor_last_compartment": donor_last[1],
                 "persistence": persistence,
+                "refined": e.refined,
+                "recipient_capped": e.capped_1 if rec == e.segment_1 else e.capped_2,
+                "donor_capped": e.capped_2 if rec == e.segment_1 else e.capped_1,
             }
     return list(rows.values())
 
@@ -248,7 +259,14 @@ def main(argv=None):
     st = combine_samples(st)
     seg = pd.read_csv(args.segments, sep="\t", keep_default_na=False)
     seg_contig = dict(zip(seg["segment_id"], seg["contig"]))
-    ev = pd.read_csv(args.event_segments, sep="\t")
+    ev = pd.read_csv(args.event_segments, sep="\t", keep_default_na=False)
+    # older event_segments.tsv files have no segment-end quality columns: treat as refined
+    if "refined" not in ev.columns:
+        ev["refined"] = True
+    ev["refined"] = ev["refined"].astype(str).str.lower().isin({"true", "1"})
+    for c in ("capped_1", "capped_2"):
+        if c not in ev.columns:
+            ev[c] = ""
 
     compartments = set(st["compartment"])
     observed = set(args.observed.split(",")) - {""} or compartments
@@ -275,8 +293,15 @@ def main(argv=None):
             "recipient_carrier_frac_depth", "recipient_carrier_frac_empty",
             "prev_timepoint", "prev_state", "prev_empty_reads",
             "donor_contig", "donor_segment", "donor_last_timepoint", "donor_last_compartment",
-            "persistence"]
+            "persistence", "refined", "recipient_capped", "donor_capped"]
     out = pd.DataFrame(rows, columns=cols)
+    excluded = []
+
+    if args.unrefined == "exclude":
+        drop = ~out["refined"].astype(bool)
+        excluded.append(out[drop].assign(reason="unrefined"))
+        out = out[~drop]
+        print(f"unrefined segment ends: removed {int(drop.sum())} events", file=sys.stderr)
 
     if args.contig_taxonomy:
         lin = read_lineages(args.contig_taxonomy)
@@ -296,17 +321,20 @@ def main(argv=None):
         keep = {"discordant": {"discordant"}, "not_same": {"discordant", "unresolved"},
                 "none": {"discordant", "unresolved", "same"}}[args.lineage_filter]
         drop = ~out["lineage_relation"].isin(keep)
-        excluded = out[drop].assign(reason="lineage_" + out.loc[drop, "lineage_relation"])
+        lin_ex = out[drop].assign(reason="lineage_" + out.loc[drop, "lineage_relation"])
+        excluded.append(lin_ex)
         out = out[~drop]
         print(f"lineage filter ({args.lineage_filter}): removed {int(drop.sum())} events "
-              f"({', '.join(f'{k} {v}' for k, v in excluded['lineage_relation'].value_counts().items()) or 'none'})",
+              f"({', '.join(f'{k} {v}' for k, v in lin_ex['lineage_relation'].value_counts().items()) or 'none'})",
               file=sys.stderr)
-        if args.excluded:
-            excluded.to_csv(args.excluded, sep="\t", index=False)
     elif args.lineage_filter != "none":
         sys.exit("--lineage-filter needs --contig-taxonomy (or use --lineage-filter none)")
-    elif args.excluded:
-        out.head(0).assign(reason=[]).to_csv(args.excluded, sep="\t", index=False)
+
+    if args.excluded:
+        ex = pd.concat(excluded, ignore_index=True) if excluded else out.head(0)
+        if "reason" not in ex.columns:
+            ex = ex.assign(reason=pd.Series(dtype=str))
+        ex.to_csv(args.excluded, sep="\t", index=False)
 
     out.to_csv(args.out, sep="\t", index=False)
     print(f"{len(out)} in situ events: " + (", ".join(

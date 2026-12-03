@@ -65,7 +65,11 @@ ANNOTATION_DBS = {
     for name in ("ripdb", "mobileog", "card")
     if config.get(name)
 }
-GTDB_DB = config["gtdb_db"]
+# gtdb_db empty: no taxonomy (no assignRes2, no get_hgt). Detect still finds regions and builds
+# the features, and assess / call run; in situ events are then reported without the lineage
+# filter. Meant for toy data and tests; real runs need GTDB.
+GTDB_DB = config.get("gtdb_db") or ""
+USE_GTDB = bool(GTDB_DB)
 
 # ── Feature parameters (build_features.py) ──────────────────────────────────
 FEATURES = config["features"]
@@ -75,6 +79,9 @@ ASSESS = config["assess"]
 
 # ── Call parameters (detect_state.py, insitu.py) ────────────────────────────
 CALL = config["call"]
+if CALL["use_taxonomy"] and not USE_GTDB:
+    raise WorkflowError("call.use_taxonomy needs gtdb_db (or set call.use_taxonomy: false and "
+                        "call.lineage_filter: none for a run without taxonomy)")
 if CALL["lineage_filter"] != "none" and not CALL["use_taxonomy"]:
     raise WorkflowError("call.lineage_filter needs call.use_taxonomy: true (or set lineage_filter: none)")
 
@@ -94,7 +101,7 @@ insitu         = os.path.join(SCRIPTS_DIR, "insitu.py")
 onstart:
     required_paths = [
         (CATALOGUE, "catalogue FASTA (config: catalogue)"),
-        (GTDB_DB,   "GTDB taxonomy database (config: gtdb_db)"),
+        *([(GTDB_DB, "GTDB taxonomy database (config: gtdb_db)")] if USE_GTDB else []),
         *[(v["db"], f"{k} database (config: {k})") for k, v in ANNOTATION_DBS.items()],
     ]
     for path, name in required_paths:
@@ -112,10 +119,11 @@ onsuccess:
 # ── Final targets ────────────────────────────────────────────────────────────
 def detect_targets():
     return [
-        f"{DET}.assignRes2.tsv",
-        f"{DET}.potential_hgt_regions.taxonomy.tsv",
-        f"{DET}.hgt/",
+        *([f"{DET}.assignRes2.tsv",
+           f"{DET}.potential_hgt_regions.taxonomy.tsv",
+           f"{DET}.hgt/"] if USE_GTDB else []),
         f"{DET}.features/events.tsv",
+        f"{DET}.features/summary.tsv",
         *[f"{DET}-{name}.tsv" for name in ANNOTATION_DBS],
     ]
 

@@ -348,3 +348,41 @@ def test_window_readout():
     old = ds.call_states(SEG, bp.drop(columns=["window_reads", "window_reads_tied"]), es, ct, args).set_index("segment_id")
     assert pd.isna(old.loc["S1", "n_window"]) and pd.isna(old.loc["S1", "contig_window_pass"])
     assert old.loc["S1", "state"] == "present"
+
+
+# ── segment-end quality from build_features ─────────────────────────────────
+
+def run_insitu_events(tmp_path, events, unrefined):
+    st = states([(1, "X", "SR", "absent"), (1, "X", "SD", "present"),
+                 (2, "X", "SR", "present"), (2, "X", "SD", "present")])
+    st.to_csv(tmp_path / "states.tsv", sep="\t", index=False)
+    SEGMENTS.to_csv(tmp_path / "segments.tsv", sep="\t", index=False)
+    events.to_csv(tmp_path / "ev.tsv", sep="\t", index=False)
+    ins.main(["--states", str(tmp_path / "states.tsv"), "--segments", str(tmp_path / "segments.tsv"),
+              "--event-segments", str(tmp_path / "ev.tsv"), "--lineage-filter", "none",
+              "--unrefined", unrefined,
+              "--out", str(tmp_path / "out.tsv"), "--excluded", str(tmp_path / "excluded.tsv")])
+    read = lambda f: pd.read_csv(tmp_path / f, sep="\t", dtype=str, keep_default_na=False)
+    return read("out.tsv"), read("excluded.tsv")
+
+
+def test_unrefined_event_excluded_by_default(tmp_path):
+    ev = EVENTS.assign(refined=[False], capped_1=[""], capped_2=[""])
+    out, ex = run_insitu_events(tmp_path, ev, "exclude")
+    assert len(out) == 0
+    assert len(ex) == 1 and ex.iloc[0]["reason"] == "unrefined"
+
+
+def test_unrefined_event_kept_on_request(tmp_path):
+    ev = EVENTS.assign(refined=[False], capped_1=[""], capped_2=[""])
+    out, ex = run_insitu_events(tmp_path, ev, "keep")
+    assert len(out) == 1 and out.iloc[0]["refined"] == "False" and len(ex) == 0
+
+
+def test_capped_sides_reported_per_role(tmp_path):
+    # SR (side 1) is the recipient: its capped flag is recipient_capped
+    ev = EVENTS.assign(refined=[True], capped_1=["R"], capped_2=["LR"])
+    out, _ = run_insitu_events(tmp_path, ev, "exclude")
+    e = out.iloc[0]
+    assert e["recipient_contig"] == "R" and e["recipient_capped"] == "R" and e["donor_capped"] == "LR"
+

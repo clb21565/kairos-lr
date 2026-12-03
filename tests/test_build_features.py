@@ -155,3 +155,95 @@ def test_contigs_bed_is_contig_minus_regions(catalogue):
     h3 = bed[bed.contig == "host3"]
     assert len(h3) == 1 and h3.s.iloc[0] == 0 and abs(h3.e.iloc[0] - 5000) <= 5
     assert set(ev.region_type_1) == {""}   # test metadata has no region_type column
+
+
+# ── chaining hits, window capping, summary ──────────────────────────────────
+
+def pair_catalogue(tmp_path, a, b, reg_a, reg_b):
+    """Two contigs and one region pair; regions given as 0-based [s, e)."""
+    fa = tmp_path / "cat.fa"
+    fa.write_text(f">A\n{a}\n>B\n{b}\n")
+    pysam.faidx(str(fa))
+    pd.DataFrame([
+        {"contig": "A", "start": reg_a[0] + 1, "stop": reg_a[1], "region_idx": "A_region_1"},
+        {"contig": "B", "start": reg_b[0] + 1, "stop": reg_b[1], "region_idx": "B_region_1"},
+    ]).to_csv(tmp_path / "meta.tsv", sep="\t", index=False)
+    pd.DataFrame([{"region_idx_contig1": "A_region_1", "region_idx_contig2": "B_region_1"}]).to_csv(
+        tmp_path / "ov.tsv", sep="\t", index=False)
+
+
+def test_divergent_stretch_inside_segment_is_chained(tmp_path):
+    # 6 kb shared, with a 400 bp stretch at ~70% identity in the middle of B's copy
+    rng = random.Random(2)
+    left, mid, right = rand_seq(2800, rng), rand_seq(400, rng), rand_seq(2800, rng)
+    fa_, fb_ = (rand_seq(3000, rng), rand_seq(3000, rng)), (rand_seq(3000, rng), rand_seq(3000, rng))
+    a = fa_[0] + left + mid + right + fa_[1]
+    b = fb_[0] + left + mutate(mid, 120, rng) + right + fb_[1]
+    pair_catalogue(tmp_path, a, b, (3500, 8500), (3500, 8500))
+    out, ev, _, _ = run(tmp_path)
+    e = ev.iloc[0]
+    assert e["refined"] == True and e["n_hits"] >= 2
+    assert abs(e["shared_start_1"] - 3000) <= 3 and abs(e["shared_end_1"] - 9000) <= 3
+    assert abs(e["shared_start_2"] - 3000) <= 3 and abs(e["shared_end_2"] - 9000) <= 3
+    # without chaining (max-gap 0) only one side of the divergent stretch is kept
+    _, ev0, _, _ = run(tmp_path, "--max-gap", "0")
+    assert ev0.iloc[0]["n_hits"] == 1
+    assert ev0.iloc[0]["shared_end_1"] - ev0.iloc[0]["shared_start_1"] < 3000
+
+
+def test_small_indel_is_chained_reverse_strand(tmp_path):
+    rng = random.Random(3)
+    left, right = rand_seq(3000, rng), rand_seq(3000, rng)
+    fl, fr = rand_seq(3000, rng), rand_seq(3000, rng)
+    a = fl + left + right + fr
+    b = rand_seq(2000, rng) + revcomp(left + rand_seq(80, rng) + right) + rand_seq(2000, rng)
+    pair_catalogue(tmp_path, a, b, (3500, 8500), (2500, 7500))
+    _, ev, _, _ = run(tmp_path)
+    e = ev.iloc[0]
+    assert e["strand"] == -1
+    assert abs(e["shared_start_1"] - 3000) <= 3 and abs(e["shared_end_1"] - 9000) <= 3
+    assert abs(e["shared_start_2"] - 2000) <= 3 and abs(e["shared_end_2"] - 8080) <= 3
+
+
+def test_large_insertion_in_one_copy_ends_the_segment(tmp_path):
+    # B's copy has a 1.5 kb insertion (e.g. an IS) in the middle: a real structural difference
+    rng = random.Random(4)
+    left, right = rand_seq(3000, rng), rand_seq(2000, rng)
+    a = rand_seq(3000, rng) + left + right + rand_seq(3000, rng)
+    b = rand_seq(3000, rng) + left + rand_seq(1500, rng) + right + rand_seq(3000, rng)
+    pair_catalogue(tmp_path, a, b, (3200, 5800), (3200, 5800))
+    _, ev, _, _ = run(tmp_path)
+    e = ev.iloc[0]
+    assert e["refined"] == True and e["n_hits"] == 1
+    # the larger side (3 kb) is kept; the segment does not run through the insertion
+    assert abs(e["shared_start_1"] - 3000) <= 3 and abs(e["shared_end_1"] - 6000) <= 10
+    assert e["shared_end_2"] - e["shared_start_2"] < 3100
+
+
+def test_segment_longer_than_window_is_capped(tmp_path):
+    # 12 kb shared, regions only cover its middle, window 1 kb: both ends hit the window edge
+    rng = random.Random(5)
+    shared = rand_seq(12000, rng)
+    a = rand_seq(3000, rng) + shared + rand_seq(3000, rng)
+    b = rand_seq(3000, rng) + shared + rand_seq(3000, rng)
+    pair_catalogue(tmp_path, a, b, (8000, 10000), (8000, 10000))
+    out, ev, _, _ = run(tmp_path, "--window", "1000")
+    e = ev.iloc[0]
+    assert e["capped_1"] == "LR" and e["capped_2"] == "LR"
+    summ = pd.read_csv(out / "summary.tsv", sep="\t").set_index("metric")["value"]
+    assert int(summ["window_capped"]) == 1
+    # a window big enough to see the real ends
+    _, ev2, _, _ = run(tmp_path, "--window", "6000")
+    assert ev2.iloc[0]["capped_1"] == "" and abs(ev2.iloc[0]["shared_start_1"] - 3000) <= 3
+
+
+def test_unrefined_pair_keeps_orf_coordinates_and_is_counted(tmp_path):
+    rng = random.Random(6)
+    a, b = rand_seq(10000, rng), rand_seq(10000, rng)     # nothing actually shared
+    pair_catalogue(tmp_path, a, b, (4000, 6000), (4000, 6000))
+    out, ev, _, _ = run(tmp_path)
+    e = ev.iloc[0]
+    assert e["refined"] == False and e["n_hits"] == 0
+    assert (e["shared_start_1"], e["shared_end_1"]) == (4000, 6000)
+    summ = pd.read_csv(out / "summary.tsv", sep="\t").set_index("metric")["value"]
+    assert int(summ["unrefined"]) == 1 and int(summ["refined"]) == 0

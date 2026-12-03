@@ -19,9 +19,14 @@ rule build_features:
         flanks=f"{DET}.features/flanks.bed",
         empty_sites=f"{DET}.features/empty_sites.tsv",
         junctions=f"{DET}.features/junctions.fa",
-        contigs=f"{DET}.features/contigs.bed"
+        contigs=f"{DET}.features/contigs.bed",
+        summary=f"{DET}.features/summary.tsv"
+    log:
+        f"{DET}.features/build_features.log"
     params:
-        outdir=f"{DET}.features"
+        outdir=f"{DET}.features",
+        max_gap=FEATURES.get("max_gap", 1000),
+        max_indel=FEATURES.get("max_indel", 200)
     conda:
         "../envs/python.yaml"
     shell:
@@ -36,3 +41,6 @@ rule build_features:
         " --flank-len {FEATURES[flank_len]}"
         " --junction-flank {FEATURES[junction_flank]}"
         " --snap {FEATURES[snap]}"
+        " --max-gap {params.max_gap}"
+        " --max-indel {params.max_indel}"
+        " 2> {log}"

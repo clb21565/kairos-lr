@@ -5,7 +5,7 @@ properties:
   catalogue:       {type: string, description: dereplicated contig catalogue (FASTA)}
   catalogue_name:  {type: string, pattern: "^[A-Za-z0-9_-]+$", default: catalogue}
   samples:         {type: [string, "null"], default: ""}
-  gtdb_db:         {type: string}
+  gtdb_db:         {type: [string, "null"], default: ""}
   ripdb:           {type: [string, "null"], default: ""}
   mobileog:        {type: [string, "null"], default: ""}
   card:            {type: [string, "null"], default: ""}
@@ -30,6 +30,8 @@ properties:
       flank_len:      {type: integer, minimum: 1}
       junction_flank: {type: integer, minimum: 1}
       snap:           {type: integer, minimum: 0}
+      max_gap:        {type: integer, minimum: 0, default: 1000}
+      max_indel:      {type: integer, minimum: 0, default: 200}
     required: [window, min_identity, min_flank, flank_len, junction_flank, snap]
   assess:
     type: object
@@ -66,6 +68,7 @@ properties:
       contig_min_breadth: {type: number, minimum: 0, maximum: 1}
       contig_breadth_ratio: {type: number, minimum: 0, maximum: 1}
       lineage_filter:     {type: string, enum: [discordant, not_same, none]}
+      unrefined:          {type: string, enum: [exclude, keep], default: exclude}
     required: [min_reads, alpha, absent_fraction, observed_compartments, prior_compartments, use_taxonomy,
                min_boundaries, contig_min_breadth, contig_breadth_ratio, lineage_filter]
   annotation:
@@ -78,4 +81,4 @@ properties:
         sc: {type: number}
       required: [id, qc, sc]
   wf_version:      {type: string}
-required: [catalogue, gtdb_db, features, assess, call, annotation]
+required: [catalogue, features, assess, call, annotation]

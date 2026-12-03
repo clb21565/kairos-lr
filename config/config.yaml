@@ -23,8 +23,10 @@ samples: ""
 
 
 # ── Reference databases ─────────────────────────────────────────────────────
-# mmseqs-formatted GTDB database (required), used for taxonomic assignment of
-# contigs and candidate HGT regions. Build with `mmseqs databases GTDB <out> <tmp>`.
+# mmseqs-formatted GTDB database, used for taxonomic assignment of contigs and candidate
+# HGT regions (get_hgt) and for the in situ lineage filter. Build with
+# `mmseqs databases GTDB <out> <tmp>`. Leave empty only for toy data / tests: taxonomy and
+# get_hgt are then skipped, and call.use_taxonomy must be false and call.lineage_filter none.
 gtdb_db: /projects/MA/HGT/gtdb_v232/gtdb
 
 # Protein FASTA / diamond databases for annotation (optional: leave empty to skip).
@@ -75,6 +77,10 @@ features:
   flank_len: 1000       # own sequence next to each breakpoint used for flank depth
   junction_flank: 500   # bp either side of the junction in junction windows / empty-site sequences
   snap: 10              # breakpoints closer than this on the same contig are merged
+  max_gap: 1000         # collinear alignment hits up to this far apart (bp, either contig) are joined
+                        # into one segment (a divergent stretch or small indel inside it)
+  max_indel: 200        # ... if the two contigs' gaps differ by at most this; a bigger insertion in
+                        # one copy (e.g. an IS) is a real difference and ends the segment there
 
 
 # ── Assess: read mapping and counting (count_features.py) ───────────────────
@@ -121,6 +127,10 @@ call:
   lineage_filter: discordant  # discordant: keep events whose contigs differ at some rank (default);
                               # not_same: also keep unclassified / unresolved pairs; none: keep all.
                               # Same-lineage events are never HGT. Needs use_taxonomy unless none.
+  unrefined: exclude        # events whose shared segment could not be aligned (events.tsv refined
+                            # False) have breakpoints at ORF ends, usually inside shared sequence, so
+                            # junction reads there prove nothing. exclude: report them only in
+                            # insitu_excluded.tsv (reason unrefined); keep: call them like the rest
 
 
 # ── Functional annotation thresholds ────────────────────────────────────────

@@ -1,0 +1,37 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Overlay for a small test run on your own toy data (see docs/quickstart.md).
+# Use it on top of the main config, from a run directory:
+#
+#   snakemake -s /path/to/kairos-lr/Snakefile -d /path/to/run \
+#       --configfile /path/to/kairos-lr/config/config.yaml /path/to/run/toy.yaml \
+#       --use-conda -c 8
+#
+# Copy this file into the run directory and edit the paths. Relative paths (here and in
+# the sample sheet) are relative to the run directory (-d).
+# ─────────────────────────────────────────────────────────────────────────────
+
+catalogue: catalogue/catalogue.fa   # from tools/build_catalogue.sh, or your own dereplicated FASTA
+catalogue_name: toy
+samples: samples.tsv
+
+# No GTDB: taxonomy and get_hgt (detect criteria 1/2) are skipped, and in situ events are
+# reported without the lineage filter. Set a path to an mmseqs GTDB database to run them;
+# then also set call.use_taxonomy: true and call.lineage_filter: discordant.
+gtdb_db: ""
+
+# Annotation databases: none for a toy run.
+ripdb: ""
+mobileog: ""
+card: ""
+
+threads: 8
+sort_mem_mb: 512
+cluster_method: easy-linclust   # much less memory than easy-cluster; fine at 99% identity
+mmseqs_split_memory: 4G         # keep mmseqs within a laptop / small VM
+
+assess:
+  short_read_length: 150        # set to your short reads' length (strobealign index)
+
+call:
+  use_taxonomy: false
+  lineage_filter: none

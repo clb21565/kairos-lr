@@ -90,7 +90,8 @@ def parse_args(argv=None):
     parser.add_argument("--out-segments", required=True, help="segments.tsv (segment definitions)")
     parser.add_argument("--out-states", required=True, help="states.tsv (one row per observation x segment)")
     parser.add_argument("--out-event-segments", required=True,
-                        help="event_segments.tsv (event_id, segment_1, segment_2)")
+                        help="event_segments.tsv (event_id, segment_1, segment_2, and refined / "
+                             "capped_1 / capped_2 from events.tsv)")
     return parser.parse_args(argv)
 
 
@@ -252,9 +253,13 @@ def main(argv=None):
         on="segment_id")
     seg_out.to_csv(args.out_segments, sep="\t", index=False)
     states.to_csv(args.out_states, sep="\t", index=False)
-    (sides.pivot(index="event_id", columns="side", values="segment_id")
-     .rename(columns={1: "segment_1", 2: "segment_2"}).reset_index()
-     .to_csv(args.out_event_segments, sep="\t", index=False))
+    ev_seg = (sides.pivot(index="event_id", columns="side", values="segment_id")
+              .rename(columns={1: "segment_1", 2: "segment_2"}).reset_index())
+    # how well build_features placed the segment ends; insitu leaves unrefined events out
+    quality = [c for c in ("refined", "capped_1", "capped_2") if c in events.columns]
+    if quality:
+        ev_seg = ev_seg.merge(events[["event_id"] + quality], on="event_id", how="left")
+    ev_seg.to_csv(args.out_event_segments, sep="\t", index=False)
     print(f"{len(seg)} segments x {len(states[OBS + ['samples']].drop_duplicates())} "
           f"{'samples' if args.pool == 'sample' else 'observations'}: "
           + ", ".join(f"{k} {v}" for k, v in states["state"].value_counts().items()), file=sys.stderr)

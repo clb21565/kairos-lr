@@ -134,7 +134,7 @@ short-only, long-only and both read types:
 - **Detect:** time and memory of each rule. Use these to set `profiles/slurm` resources,
   especially mmseqs clustering and GTDB taxonomy. Also compare `easy-cluster` with
   `easy-linclust` on cluster count and region count.
-- **Features:** how many events and breakpoints there are, the share of events refined by
+- **Features:** `features/summary.tsv`: how many events and breakpoints there are, the share of events refined by
   alignment, and the distribution of shared-segment lengths and identities.
 - **Assess:**
   - flank depth against contig coverage from `samtools coverage` (they should agree for
