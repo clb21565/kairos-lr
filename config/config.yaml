@@ -1,0 +1,145 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# kairos-lr config
+#
+# Fill in the catalogue, the sample sheet (for assess) and the database paths,
+# then run, e.g.
+#   snakemake --use-conda -j 4                         # locally
+#   snakemake --profile profiles/slurm                 # on SLURM
+# Any key can be overridden on the command line with --config key=value.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# ── Input ────────────────────────────────────────────────────────────────────
+# One dereplicated contig catalogue (FASTA), built beforehand: ideally the long-read
+# assemblies of the study, contigs prefixed with their assembly ID and dereplicated
+# at 99%. Contig names must be unique and must not contain spaces.
+catalogue: catalogue.fa
+# Name used for the detect outputs: results/detect/<catalogue_name>.*
+catalogue_name: catalogue
+
+# Sample sheet (TSV) for assess / call; see config/samples.example.tsv.
+# Leave empty to run detect only.
+samples: ""
+
+
+# ── Reference databases ─────────────────────────────────────────────────────
+# mmseqs-formatted GTDB database, used for taxonomic assignment of contigs and candidate
+# HGT regions (get_hgt) and for the in situ lineage filter. Build with
+# `mmseqs databases GTDB <out> <tmp>`. Leave empty only for toy data / tests: taxonomy and
+# get_hgt are then skipped, and call.use_taxonomy must be false and call.lineage_filter none.
+gtdb_db: /projects/MA/HGT/gtdb_v232/gtdb
+
+# Protein FASTA / diamond databases for annotation (optional: leave empty to skip).
+# RIP (replication initiation protein) database, used for plasmid typing.
+ripdb: /home/bio.aau.dk/se70ol/databases/nine_reps/ripdb.faa
+# mobileOG-db (mobile genetic element ontology).
+mobileog: ""
+# CARD (Comprehensive Antibiotic Resistance Database) protein homolog models.
+card: /home/bio.aau.dk/se70ol/databases/card/protein_fasta_protein_homolog_model.fasta
+
+
+# ── Scripts ──────────────────────────────────────────────────────────────────
+# By default the scripts shipped in scripts/ next to the Snakefile are used.
+# scripts_dir: /path/to/dev-scripts/
+
+
+# ── General parameters ───────────────────────────────────────────────────────
+threads: 4
+sort_mem_mb: 1024   # samtools sort memory per thread in align (up to 4 sort threads)
+
+
+# ── ORF clustering (mmseqs easy-cluster) ────────────────────────────────────
+min_seq_id: 0.99   # minimum sequence identity for clustering
+min_cov: 0.8       # minimum query coverage for clustering
+minlen: 1000       # minimum ORF/region length considered
+cluster_method: easy-cluster   # or easy-linclust (much less memory; near-identical clusters at 99% identity)
+mmseqs_split_memory: ""   # e.g. 2G; passed as --split-memory-limit when set (small machines)
+
+
+# ── HGT region detection ─────────────────────────────────────────────────────
+# min_contig_orfs: contigs with fewer ORFs are not used by derep-detect
+min_contig_orfs: 3
+# merge_distance: candidate HGT ORFs closer than this (bp) are merged into one region
+merge_distance: 1000
+# edge_padding: regions within this distance (bp) of a contig end are edge regions
+edge_padding: 1000
+# slop: extra bp either side of a region when extracting its sequence for taxonomy
+slop: 1000
+
+
+# ── Junction features (build_features.py) ───────────────────────────────────
+# Each pair of shared regions is aligned to find where the shared sequence really
+# ends; the breakpoints, their flanks and the empty sites are what assess counts.
+features:
+  window: 5000          # bp either side of each region included in the pairwise alignment
+  min_identity: 0.95    # minimum identity of the aligned shared segment
+  min_flank: 200        # less own sequence than this beyond a breakpoint = contig end (no breakpoint)
+  flank_len: 1000       # own sequence next to each breakpoint used for flank depth
+  junction_flank: 500   # bp either side of the junction in junction windows / empty-site sequences
+  snap: 10              # breakpoints closer than this on the same contig are merged
+  max_gap: 1000         # collinear alignment hits up to this far apart (bp, either contig) are joined
+                        # into one segment (a divergent stretch or small indel inside it)
+  max_indel: 200        # ... if the two contigs' gaps differ by at most this; a bigger insertion in
+                        # one copy (e.g. an IS) is a real difference and ends the segment there
+
+
+# ── Assess: read mapping and counting (count_features.py) ───────────────────
+assess:
+  short_aligner: strobealign      # or bwa-mem2
+  short_read_length: 150          # strobealign index is built for this read length
+  long_read_presets:              # minimap2 -x preset per long read_type
+    ont: map-ont                  # lr:hq for recent high-accuracy ONT (R10.4, Q20+)
+    hifi: map-hifi
+  min_mapq: 20                    # flank depth and contig coverage
+  junction_min_mapq: 1            # junction reads/pairs: only ties (MAPQ 0) are excluded, because
+                                  # reads partly in shared sequence get modest MAPQ even when placed right
+  overhang:                       # aligned bp needed on each side of a junction
+    short: 25
+    long: 100
+  max_insert: 1000                # largest insert for a bridging read pair
+  window_half: 75                 # kairos assess windows: +-75 bp around each breakpoint (150 bp, 75 bp
+  window_min_aligned: 100         #   context + 75 bp shared); a read counts with >= 100 bp aligned inside.
+                                  #   Readout only (window_reads, contig_window_prop); not used in calls.
+  empty_tolerance: 50             # bp an alignment break may sit from the empty-site junction
+  second_pass: true               # short reads: realign clipped/unmapped reads near segment ends to
+                                  # the empty-site sequences (split-read evidence for strobealign)
+
+
+# ── Call: detection states and in situ events ───────────────────────────────
+# An observation is one (group, timepoint, compartment).
+call:
+  pool: observation         # observation: sum the reads of an observation's samples (e.g. short + long
+                            #   reads of one sample) before calling, which lowers the detection limit;
+                            # sample: call every sample on its own and combine the per-sample states
+                            #   (strongest state wins: present > partial > absent > undetermined)
+  min_reads: 2              # junction reads per boundary to call a segment present (k)
+  min_boundaries: 2         # breakpoints a segment needs to be present (2 = internal regions, as in
+                            # kairos criterion 2; contig-end regions are at most "partial")
+  contig_min_breadth: 0.5   # host contig present: breadth of its own sequence (minus all regions) >= this
+  contig_breadth_ratio: 0.5 #   ... and >= this x the breadth expected at its depth, 1 - exp(-depth)
+  window_min_prop: 0.9      # kairos assess detection readout: contig_window_pass if > this fraction
+                            # of the contig's breakpoint windows have a read (not used in calls)
+  alpha: 0.05               # absent if P(fewer than k reads | carried) <= alpha
+  absent_fraction: 1.0      # carrier fraction an absent call rules out (1.0 = whole host population)
+  observed_compartments: []    # compartments where recipients are looked for (empty = all), e.g. [INF]
+  prior_compartments: []       # compartments that count as having seen a contig (empty = all), e.g. [INF, EFF]
+  use_taxonomy: true        # add contig lineages and the discordant rank to in situ events (needs GTDB)
+  lineage_filter: discordant  # discordant: keep events whose contigs differ at some rank (default);
+                              # not_same: also keep unclassified / unresolved pairs; none: keep all.
+                              # Same-lineage events are never HGT. Needs use_taxonomy unless none.
+  unrefined: exclude        # events whose shared segment could not be aligned (events.tsv refined
+                            # False) have breakpoints at ORF ends, usually inside shared sequence, so
+                            # junction reads there prove nothing. exclude: report them only in
+                            # insitu_excluded.tsv (reason unrefined); keep: call them like the rest
+
+
+# ── Functional annotation thresholds ────────────────────────────────────────
+# Passed to `diamond blastp --id / --query-cover / --subject-cover`.
+annotation:
+  ripdb:    {id: 20, qc: 80, sc: 80}
+  mobileog: {id: 20, qc: 80, sc: 80}
+  card:     {id: 90, qc: 50, sc: 50}
+
+
+# ── Workflow metadata ────────────────────────────────────────────────────────
+wf_version: "0.2.0-dev"
