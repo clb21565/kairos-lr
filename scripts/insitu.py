@@ -321,7 +321,8 @@ def main(argv=None):
         keep = {"discordant": {"discordant"}, "not_same": {"discordant", "unresolved"},
                 "none": {"discordant", "unresolved", "same"}}[args.lineage_filter]
         drop = ~out["lineage_relation"].isin(keep)
-        lin_ex = out[drop].assign(reason="lineage_" + out.loc[drop, "lineage_relation"])
+        # .astype(str): with no events the column is empty and typed float, not str
+        lin_ex = out[drop].assign(reason="lineage_" + out.loc[drop, "lineage_relation"].astype(str))
         excluded.append(lin_ex)
         out = out[~drop]
         print(f"lineage filter ({args.lineage_filter}): removed {int(drop.sum())} events "

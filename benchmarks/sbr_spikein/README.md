@@ -1,0 +1,150 @@
+# SBR spike-in: one planted in situ HGT event with a selective sweep
+
+A single donor/recipient pair planted into real SBR metagenome reads (Brown et al. 2024,
+BioProject PRJNA1020581), using the isolate genomes, plasmids and IS91 copy published with the
+kairos preprint (Zenodo 24932344).
+
+## The planted event
+
+| Role | Sequence | Source |
+|---|---|---|
+| Donor chromosome | `p1b4` (`s__Escherichia_coli_D`) | `wgs/p1b4.fna`, SBR isolate WGS |
+| Donor plasmid | `Ec_real_spike` (206 kb), IS91 at 167,635–169,806 | `plasmids/Ec_real_spike.fasta` |
+| Recipient chromosome | `p1b9` (`s__Aeromonas_rivipollensis`) | `wgs/p1b9.fna`, SBR isolate WGS |
+| Recipient plasmid | `Ar_real_nospike` (278 kb), no IS91 | `plasmids/Ar_real_nospike.fasta` |
+| Element | IS91, 2,193 bp, no TSD (rolling-circle) | `plasmids/IS_to_introduce.single.fasta` |
+
+`p1b4` carries `Ec_real_nospike` in full (206,252 of 206,270 bp in one alignment) and `p1b9`
+carries `Ar_real_nospike` in full, so the pairings are the ones the isolates actually have.
+
+The donor carries IS91 **on both its chromosome and its plasmid**: the plasmid copy is already
+in the published sequence, and `spikein.py` plants the chromosomal one. Halfway through the
+series the recipient chromosome acquires a copy. Both donor contigs carry the element, so both
+count as the planted donor (`donor_contigs` in `truth.tsv`); the recipient's own plasmid never
+changes and is there as a decoy.
+
+Donor and recipient are discordant at **family** (GTDB puts *Aeromonas* in Enterobacterales),
+so the event passes the default `lineage_filter: discordant`. It is not a deep-branching pair.
+
+## The sweep
+
+The acquisition is beneficial, so the carrier haplotype sweeps. The `enrichment` scenario grows
+the carrier logistically from a founder depth at the transfer towards a carrying capacity, while
+the empty haplotype decays exponentially; the carrier fraction is an *outcome*, not an input.
+With `carrier_n0=0.5, carrier_k=30, growth_rate=0.5, empty_decay=0.1` and a pre-transfer
+recipient depth of 10x:
+
+| Days since transfer | Empty | Carrier | Carrier fraction |
+|---|---|---|---|
+| 0 | 10.00 | 0.50 | 0.05 |
+| 2 | 8.19 | 1.32 | 0.14 |
+| 5 | 6.07 | 5.13 | 0.46 |
+| 9 | 4.07 | 18.12 | 0.82 |
+| 12 | 3.01 | 26.17 | 0.90 |
+
+The donor stays at 10x throughout; the recipient's plasmid tracks the recipient total
+(10.5x -> 29.2x), as a single-copy replicon in both haplotypes would.
+
+This is deliberately a *threshold* test rather than a best case: at the transfer the carrier is
+at 0.5x, far below what two junction reads need, so kairos should first call the event one or
+two timepoints later (`late_A` / `late_B` in the scorer). Where the call first fires measures
+the detection limit directly.
+
+## Timepoints and backgrounds
+
+Nine mixed-liquor samples from one reactor (0.1 O1), transfer at the middle one, so four
+timepoints before and four after. Influent was only sequenced on three dates in triplicate, so
+each timepoint takes one unused influent replicate (`runs.tsv`). Influent is the prior-only
+compartment: the donor flows in, the recipient does not.
+
+See `runs.tsv` for the sample-to-run table and `backgrounds.tsv` for the spike-in driver.
+
+## Running it
+
+```bash
+cd benchmarks/sbr_spikein
+bash fetch_zenodo.sh                 # genomes, plasmids, prebuilt catalogue -> data/
+python ../../tools/spikein.py build \
+    --events events.tsv --genomes genomes.tsv --elements elements.tsv --replicons replicons.tsv \
+    --out-dir build --window 300000 \
+    --timepoints 2020-03-20,2020-03-22,2020-03-24,2020-03-27,2020-03-29,2020-03-31,2020-04-03,2020-04-07,2020-04-10 \
+    --timepoint-days 0,2,4,7,9,11,14,18,21 --transfer-index 4 \
+    --compartments ML,INF --observed ML --group SBR
+```
+
+Do **not** pass `--oracle-empty` here: see "The empty contig must stay out of the catalogue"
+below.
+
+**Stage 1, oracle catalogue, no background** (cheap, runs on a small VM): simulate every sample
+with `spikein.py reads`, run the pipeline on `build/oracle_catalogue.fa`, and score. This
+establishes the ceiling — what kairos can do when assembly and the community are not in the way.
+
+**Stage 2, prebuilt catalogue and real backgrounds** (HPC): fetch the runs with
+`fetch_reads.sh`, then
+
+```bash
+n=$(( $(wc -l < build/samples.tsv) - 2 ))
+BUILD=$PWD/build BACKGROUNDS=$PWD/backgrounds.tsv SIM=iss \
+    sbatch --array=0-$n ../../slurm/spikein_reads.sbatch
+```
+
+and run kairos with `call.observed_compartments: [ML]` on the prebuilt SBR catalogue with the
+planted contigs appended.
+
+Note that the prebuilt catalogue already holds **37 contigs carrying a near-full IS91 copy**
+(>=90% of the element), so stage 2 also tests whether kairos prefers the planted donor over
+pre-existing carriers — the scorer reports those as `same_element`. Two other caveats for
+stage 2: the isolates were recovered from these same reactors, so near-identical contigs in the
+catalogue can depress flank MAPQ; and `p1b8` (`Citrobacter freundii`) carries ~250 kb of the
+recipient's plasmid, a cross-family near-duplicate that is a confounder in its own right.
+
+The catalogue is short-read fragmented (N50 1,587 bp; 8,962 contigs >=10 kb of 1.35 M), so
+planting intact windows is itself an optimistic assumption: a real assembly usually breaks at
+an IS insertion.
+
+## Stage 1 result (oracle catalogue, no background)
+
+The event is recalled as `late_B` (1/1 as expected). Both planted donors are found — the donor
+chromosome (`EV0000007`) and the donor plasmid (`EV0000006`) — and the lineage relation is
+discordant at family, as intended.
+
+| Date | Planted carrier | State | n | n_span | lambda | empty | Estimated carrier frac | True |
+|---|---|---|---|---|---|---|---|---|
+| 03-20 .. 03-27 | 0 | absent | 0 | 0 | 12-15 | 11-17 | 0.00 | 0.00 |
+| 03-29 (transfer) | 0.5x | absent | 1 | 1 | 17.5 | 12 | 0.057 | 0.05 |
+| 03-31 | 1.3x | partial | 2 | 1 | 12.3 | 8 | 0.081 | 0.14 |
+| 04-03 | 5.1x | present | 17 | 14 | 12.4 | 6 | 1.13 | 0.46 |
+| 04-07 | 18.1x | present | 38 | 25 | 27.3 | 8 | 0.915 | 0.82 |
+| 04-10 | 26.2x | present | 63 | 36 | 35.2 | 5 | 1.022 | 0.90 |
+
+Two things to follow up:
+
+- **Detection threshold.** The call first fires at 5.1x carrier depth (and ~46% carrier
+  fraction); 1.3x gives one boundary only (`partial`) and 0.5x nothing. The call is therefore
+  two timepoints late relative to the transfer, which is the honest answer for a sweep that
+  starts from a founder population — not a miss.
+- **`carrier_frac_depth` looks biased high.** All three well-powered timepoints overestimate
+  (1.13, 0.915, 1.022 against 0.46, 0.82, 0.90), and 1.13 is above the 1.0 a fraction can take.
+  One event at one depth cannot separate bias from Poisson error; a calibration run over a grid
+  of known carrier fractions with replicates is the way to settle it, and the `enrichment`
+  scenario now makes that cheap.
+
+## The empty contig must stay out of the catalogue
+
+The first run put the empty recipient in the oracle catalogue with `--oracle-empty`, on the
+grounds that a real catalogue assembled from pre- and post-transfer samples would contain it.
+**Nothing was called at all.** Carrier and empty are identical apart from the 2,193 bp insert,
+so competitive mapping gives almost every recipient read MAPQ 0 and the `min_mapq 20` filter
+discards it:
+
+```
+ev0001_rec         depth 0.011   breadth 0.002     (should be ~26x)
+ev0001_rec_empty   depth 0.002   breadth 0.001     (should be ~3x)
+```
+
+`contig_state` then stays `not_detected` and the whole-contig presence rule caps every segment
+at `partial`, so no event can ever be called. kairos does not need the empty contig — empty
+sites are reconstructed from the carrier in `build_features` — but a catalogue built the
+obvious way will contain one, and dereplication will not remove it: mmseqs does not align
+across an internal insert of >=100 bp, so the two versions never merge. Worth a same-locus
+near-duplicate check when building a catalogue for kairos.

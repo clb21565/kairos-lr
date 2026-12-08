@@ -75,6 +75,64 @@ def test_presence_scenarios():
     assert P("donor_late", 1) == (0, 10, 0) and P("donor_late", 2) == (8, 0, 10)
 
 
+def test_enrichment_trajectory():
+    k, S = 2, {"SYS"}
+    traj = {"carrier_n0": 0.5, "carrier_k": 30.0, "growth_rate": 0.5, "empty_decay": 0.1}
+    P = lambda t, elapsed: sp.presence("enrichment", t, k, "SYS", S, 10, 1.0, 8, 0, traj, elapsed)
+    assert P(1, -2) == (8, 10, 0)                       # before the transfer: empty only
+    assert P(2, 0) == (8, 10, 0.5)                      # founder carrier at the transfer
+    _, e5, c5 = P(3, 5)
+    _, e12, c12 = P(4, 12)
+    assert round(c5, 2) == 5.13 and round(e5, 2) == 6.07
+    assert round(c12, 2) == 26.17 and round(e12, 2) == 3.01
+    assert c12 < traj["carrier_k"]                      # approaches but never exceeds capacity
+    assert c5 > c12 * 0.1 and e12 < e5                  # carrier sweeps, empty haplotype decays
+    # the prior-only compartment never gets the recipient
+    assert sp.presence("enrichment", 4, k, "INF", S, 10, 1.0, 8, 0, traj, 12) == (8, 0, 0)
+
+
+def test_replicons_travel_with_their_host(pools, tmp_path):
+    genomes, elements = pools
+    rep = tmp_path / "p.fa"
+    sp.write_fasta(str(rep), {"pD": "ACGT" * 500})
+    replicons = pd.DataFrame([
+        {"genome_id": "g3", "replicon_id": "pD", "fasta": str(rep), "carries_element": "yes"},
+        {"genome_id": "g1", "replicon_id": "pR", "fasta": str(rep), "carries_element": "no"},
+    ])
+    events = pd.DataFrame([
+        {"event_id": "ev0001", "scenario": "insitu", "element_id": "TN1", "donor": "g3",
+         "recipient": "g1", "rank": "p", "depth": 10, "carrier_frac": 0.5, "donor_depth": 8,
+         "rare_depth": 0},
+    ])
+    variants, truth, comp, junc, oracle, lins, samples = sp.build(
+        events, genomes, elements, ["1", "2", "3"], ["SYS", "INF"], {"SYS"}, 1, 0, 2000,
+        "short_pe", 100, False, "G", 2, replicons)
+    t = truth.set_index("event_id").loc["ev0001"]
+    assert t["donor_replicons"] == "ev0001_don_pD"
+    assert t["recipient_replicons"] == "ev0001_rec_pR"
+    # the element-bearing replicon is a valid donor, the recipient's own plasmid is not
+    assert t["donor_contigs"] == "ev0001_don,ev0001_don_pD"
+    assert {"ev0001_don_pD", "ev0001_rec_pR"} <= set(oracle)
+    assert dict(lins)["ev0001_don_pD"] == GTDB["g3"]     # replicons inherit the host lineage
+    c = comp.set_index(["sample", "seq_id"])["depth"]
+    assert c["G_1_SYS", "ev0001_don_pD"] == 8            # donor plasmid at the donor depth
+    assert c["G_1_SYS", "ev0001_rec_pR"] == 10           # recipient plasmid: empty haplotype only
+    assert c["G_2_SYS", "ev0001_rec_pR"] == 10           # after transfer: empty + carrier
+    assert c["G_1_INF", "ev0001_don_pD"] == 8 and ("G_1_INF", "ev0001_rec_pR") not in c
+
+
+def test_score_counts_a_donor_replicon_as_planted():
+    truth = pd.DataFrame([
+        {"event_id": "e1", "scenario": "enrichment", "expect": "called", "recipient_contig": "r1",
+         "donor_contig": "d1", "donor_contigs": "d1,d1p", "plasmid_contig": "", "transfer_t": "3",
+         "element_id": "IS"},
+    ])
+    ev = pd.DataFrame([{"timepoint": "3", "direction": "directed", "tier": "A",
+                        "recipient_contig": "r1", "donor_contig": "d1p"}])
+    r = sp.score(truth, ev, None)[0].set_index("event_id")
+    assert r.loc["e1", "observed"] == "called_A" and r.loc["e1", "donor_match"] == "planted"
+
+
 def test_design_respects_ranks_and_unique_genomes(pools):
     genomes, elements = pools
     ev, skipped = sp.design(genomes, elements, ["insitu", "same_lineage", "plasmid"],
@@ -128,6 +186,30 @@ def test_build_truth_and_composition(pools, tmp_path):
     assert c["G_3_SYS", "ev0002_plasmid"] == 8 + 10                  # donor's + carrier's copies
     assert list(samples["sample"]) == ["G_1_SYS", "G_1_INF", "G_2_SYS", "G_2_INF", "G_3_SYS", "G_3_INF"]
     assert dict(lins)["ev0001_rec"] == GTDB["g1"]
+
+
+def test_chimeras(tmp_path):
+    el = "GGCATTACGA" * 10
+    a, b = "A" * 4000 + el + "C" * 4000, "G" * 3000 + el + "T" * 5000
+    fa, fb = tmp_path / "a.fa", tmp_path / "b.fa"
+    sp.write_fasta(str(fa), {"a": a})
+    sp.write_fasta(str(fb), {"b": b})
+    pairs = pd.DataFrame([
+        {"chimera_id": "c1", "fasta_a": str(fa), "fasta_b": str(fb), "mode": "element",
+         "class_": "distant"},
+        {"chimera_id": "c2", "fasta_a": str(fa), "fasta_b": str(fb), "mode": "windows",
+         "class_": "strain"},
+    ])
+    seqs, table = sp.chimeras(pairs, el, 2500, seed=1)
+    t = table.set_index("chimera_id")
+    # spliced at the shared element: a's prefix through it, then b's suffix after its own copy
+    assert seqs["c1"] == a[:4000 + len(el)] + b[3000 + len(el):]
+    assert t.loc["c1", "n_junctions"] == 1 and t.loc["c1", "junctions"] == str(4000 + len(el))
+    assert t.loc["c1", "class"] == "distant"
+    # the mosaic alternates between the two sources and uses all of the shorter one
+    assert t.loc["c2", "n_junctions"] > 1
+    assert set(seqs["c2"]) <= set(a) | set(b)
+    assert seqs["c2"] != seqs["c1"]
 
 
 def test_score_outcomes():

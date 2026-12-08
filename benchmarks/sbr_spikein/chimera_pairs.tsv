@@ -1,0 +1,5 @@
+chimera_id	fasta_a	fasta_b	mode	class
+CH_strain_EC	data/plasmids/Ec_real_spike.fasta	data/plasmids/EC_plsdb_spike.fasta	windows	strain
+CH_strain_AR	data/plasmids/Ar_real_spike.fasta	data/plasmids/Ar_plsdb_spike.fasta	windows	strain
+CH_distant_EC_AR	data/plasmids/Ec_real_spike.fasta	data/plasmids/Ar_real_spike.fasta	element	distant
+CH_distant_plsdb	data/plasmids/EC_plsdb_spike.fasta	data/plasmids/Ar_plsdb_spike.fasta	element	distant

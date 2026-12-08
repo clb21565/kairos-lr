@@ -11,6 +11,7 @@ the right answer is "no event".
 |---|---|---|
 | `insitu` | donor everywhere from t0; recipient in S, empty before k, carrier from k | called |
 | `carrier_frac` | `insitu`, only a fraction of the recipients carry it | called |
+| `enrichment` | `insitu`, and the carrier then sweeps: logistic growth from `carrier_n0` towards `carrier_k` at `growth_rate`, empty haplotype decaying at `empty_decay` | called |
 | `immigration` | `insitu`, but the carrier already flows in through I before k | no event |
 | `preexisting` | carrier present in S from t0 | no event |
 | `rare_bloom` | `insitu`, but the carrier is in S before k below detection (`--rare-depth`) | not tier A |
@@ -27,6 +28,12 @@ makes.
 - `genomes.tsv`: `genome_id  fasta  lineage` (GTDB lineage). Complete, closed genomes not
   present in the background (check with `mash screen` / `sourmash`). Only the longest record
   (the chromosome) is used.
+- `replicons.tsv` (optional): `genome_id  replicon_id  fasta  carries_element`. Plasmids that
+  travel *with* a host genome rather than being the event, at the host's depth (a donor's
+  plasmid at the donor depth, a recipient's at the recipient total, since it is in both
+  haplotypes). A replicon with `carries_element` yes is a valid donor for the event as far as
+  the sequence can tell, and `truth.tsv` lists it in `donor_contigs` alongside the donor
+  chromosome. Replicons go into the oracle catalogue and inherit their host's lineage.
 - `elements.tsv`: `element_id  fasta  type  tsd`. Types `is`, `transposon`, `cassette`,
   `prophage`, `ice` (inserted) and `plasmid` (separate replicon); `tsd` = target-site
   duplication length (bp). E.g. ISfinder IS elements and transposons, ICEberg, PLSDB.
@@ -65,6 +72,10 @@ python tools/spikein.py score --truth build/truth.tsv --events results/call/insi
 `--window` uses a random window of each genome instead of the whole chromosome, which cuts
 the simulated reads (and cost) by the same factor; the window ends become contig ends.
 
+`--timepoint-days` gives the elapsed time of each timepoint (default: its index), which is what
+the `enrichment` trajectory is evaluated against — use it when the timepoints are dates or are
+unevenly spaced. `benchmarks/sbr_spikein` is a worked example.
+
 ## Outputs of `build`
 
 | File | Content |
@@ -90,6 +101,22 @@ planted are false positives.
 Report recall per stage when running on an assembled catalogue: assembled (junction sequences
 found in the catalogue) -> region detected -> assessed -> called. Running the same reads on the
 oracle catalogue separates assembly losses from calling losses.
+
+## Chimeric decoys
+
+```bash
+python tools/spikein.py chimeras --pairs chimera_pairs.tsv --out-dir chimeras \
+    --element IS91.fasta --window 2500
+```
+
+`chimera_pairs.tsv`: `chimera_id  fasta_a  fasta_b  mode  class`. `windows` alternates
+`--window` bp blocks from the two sources (the preprint's chimera simulation); `element`
+splices them at a shared copy of `--element`, which is what a misassembly across a shared MGE
+looks like and leaves exactly one junction.
+
+Chimeras go into the catalogue **with no reads of their own**: nothing spans their junctions,
+so kairos should call no event on them, and any event naming one is a false positive. The
+score subcommand already reports reported events whose recipient was never planted.
 
 ## Local test
 

@@ -1,0 +1,7 @@
+# fetched inputs and run outputs
+data/
+reads/
+build/
+build_noempty/
+chimeras/
+data
