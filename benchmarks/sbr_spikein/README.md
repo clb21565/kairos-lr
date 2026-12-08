@@ -4,6 +4,17 @@ A single donor/recipient pair planted into real SBR metagenome reads (Brown et a
 BioProject PRJNA1020581), using the isolate genomes, plasmids and IS91 copy published with the
 kairos preprint (Zenodo 24932344).
 
+![Design of the benchmark: the planted event and its sweep on the oracle catalogue (stage 1),
+and what changes on the real catalogue (stage 2)](experiment.svg)
+
+*Rebuild the figure with `python make_figure.py`.*
+
+| Stage | Catalogue | Reads | State |
+|---|---|---|---|
+| 1 | oracle: the planted contigs only | planted only, no background | run — `late_B`, 1/1 |
+| 1b | oracle + 4 chimeric decoys | planted only, no background | run — `late_B`, 1/1, no false positives |
+| 2 | published SBR catalogue + planted contigs | planted + 18 real SBR runs | prepared, not run |
+
 ## The planted event
 
 | Role | Sequence | Source |
@@ -79,17 +90,45 @@ below.
 with `spikein.py reads`, run the pipeline on `build/oracle_catalogue.fa`, and score. This
 establishes the ceiling — what kairos can do when assembly and the community are not in the way.
 
-**Stage 2, prebuilt catalogue and real backgrounds** (HPC): fetch the runs with
-`fetch_reads.sh`, then
+**Stage 1b, chimeric decoys**: build them and append them to the oracle catalogue.
 
 ```bash
+python ../../tools/spikein.py chimeras --pairs chimera_pairs.tsv --out-dir chimeras \
+    --element data/plasmids/IS_to_introduce.single.fasta
+cat build/oracle_catalogue.fa chimeras/chimeras.fa > build_chim/oracle_catalogue.fa
+```
+
+**Stage 2, published catalogue and real backgrounds** (HPC). The reads are the same planted
+reads as stage 1, with one real SBR run prepended per sample:
+
+```bash
+bash fetch_reads.sh                                  # 18 runs, ~90 Gb of bases
 n=$(( $(wc -l < build/samples.tsv) - 2 ))
 BUILD=$PWD/build BACKGROUNDS=$PWD/backgrounds.tsv SIM=iss \
     sbatch --array=0-$n ../../slurm/spikein_reads.sbatch
+
+BUILD=build bash make_stage2_catalogue.sh            # -> stage2/catalogue.fa
+cd ../..
+sbatch slurm/kairos_driver.sbatch                    # with the config below
 ```
 
-and run kairos with `call.observed_compartments: [ML]` on the prebuilt SBR catalogue with the
-planted contigs appended.
+The run uses `benchmarks/sbr_spikein/config.yaml` on top of `config/config.yaml`:
+
+```bash
+snakemake assess call --configfile config/config.yaml benchmarks/sbr_spikein/config.yaml
+```
+
+`make_stage2_catalogue.sh` refuses a build that still contains the empty recipient contig, for
+the reason in the next-but-one section. Set `CHIMERAS=chimeras/chimeras.fa` to carry the decoys
+into stage 2 as well.
+
+Scoring differs from stage 1 in one way: the catalogue contigs are real, so
+`call.use_taxonomy: true` and the GTDB step supplies their lineages, while the planted contigs'
+lineages are in `stage2/catalogue.planted_lineages.tsv`. Score as before against
+`build/truth.tsv`; a reported event whose recipient is not the planted one is a false positive.
+
+Cost, from the tier-4 figures in `docs/handoff.md`: the catalogue is 1.12 Gbp, so taxonomy runs
+about an hour and the align jobs want roughly 13 GB each at 12 B/bp.
 
 Note that the prebuilt catalogue already holds **37 contigs carrying a near-full IS91 copy**
 (>=90% of the element), so stage 2 also tests whether kairos prefers the planted donor over
