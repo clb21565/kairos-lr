@@ -7,7 +7,7 @@
 #   BUILD=build bash make_stage2_catalogue.sh            # planted contigs only
 #   BUILD=build CHIMERAS=chimeras/chimeras.fa bash make_stage2_catalogue.sh
 #
-# Output: stage2/catalogue.fa (+ .lineages.tsv for the planted contigs).
+# Output: stage2/catalogue.fa, stage2/samples.tsv (+ .lineages.tsv for the planted contigs).
 set -euo pipefail
 BUILD=${BUILD:-build}
 OUT=${OUT:-stage2}
@@ -32,4 +32,16 @@ mkdir -p "$OUT"
 } > "$OUT/catalogue.fa"
 
 cp "$BUILD/oracle_lineages.tsv" "$OUT/catalogue.planted_lineages.tsv"
+
+# spikein.py writes read paths relative to the build directory; stage 2 runs from the repo
+# root, like the other benchmarks, so rewrite them to repo-root-relative paths.
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+PREFIX=${HERE#"$REPO"/}/$BUILD
+awk -F'\t' -v OFS='\t' -v p="$PREFIX" 'NR == 1 {print; next}
+    { n = split($2, a, ","); s = ""
+      for (i = 1; i <= n; i++) s = s (i > 1 ? "," : "") p "/" a[i]
+      $2 = s; print }' "$BUILD/samples.tsv" > "$OUT/samples.tsv"
+
 grep -c '^>' "$OUT/catalogue.fa" | xargs echo "contigs in $OUT/catalogue.fa:"
+echo "sample sheet: $OUT/samples.tsv"
