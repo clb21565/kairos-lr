@@ -129,6 +129,35 @@ Two things to follow up:
   of known carrier fractions with replicates is the way to settle it, and the `enrichment`
   scenario now makes that cheap.
 
+## Stage 1b: chimeric decoys in the catalogue
+
+The same reads, run against the oracle catalogue with the four chimeras of
+`chimera_pairs.tsv` appended (`chimeras` subcommand; no reads of their own).
+
+**No false positives.** Chimeras blow the candidate space up by about seventeen times — 186
+detect-stage events against 11 without them, 177 of which involve a chimera, and 258 of 316
+segments sit on one — and *none* of them is called. They are not excluded by a filter either;
+they simply never reach `present`, because nothing supports their junctions. This is the
+read-support claim of the preprint's `assess` holding up under a deliberately hostile
+catalogue.
+
+**But they suppress true evidence.** The chimeras are built from the same plasmids the planted
+reads come from, so they compete for those reads and win ambiguity:
+
+| Contig | Without chimeras | With chimeras |
+|---|---|---|
+| `ev0001_don_pEC` (donor plasmid) | depth 5.71, breadth 0.70 | depth 0.07, breadth 0.016 |
+| `ev0001_rec_pAR` (recipient plasmid) | depth 25.48, breadth 0.97 | depth 2.52, breadth 0.35 |
+| `ev0001_don` (donor chromosome) | depth 9.99, breadth 1.00 | depth 9.99, breadth 1.00 |
+
+Both plasmids lose their contig-presence call. Stage 1 reported the event twice, once per
+planted donor; here only the donor *chromosome* route survives, so the call rests entirely on
+the donor having a chromosomal copy as well. The outcome is still `late_B`, 1/1 — but a donor
+whose only copy sat on a plasmid would have been lost.
+
+The mechanism is the one in the next section: a catalogue entry that duplicates real sequence
+drags its source below the MAPQ filter. Chimeras do not fabricate events; they hide them.
+
 ## The empty contig must stay out of the catalogue
 
 The first run put the empty recipient in the oracle catalogue with `--oracle-empty`, on the
