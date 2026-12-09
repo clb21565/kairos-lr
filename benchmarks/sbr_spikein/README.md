@@ -72,50 +72,42 @@ See `runs.tsv` for the sample-to-run table and `backgrounds.tsv` for the spike-i
 
 ## Running it
 
+Everything runs from `benchmarks/sbr_spikein`. Stages 1 and 1b are one script each; set
+`SMK_ARGS` to change how Snakemake runs (default `--use-conda`).
+
 ```bash
 cd benchmarks/sbr_spikein
 bash fetch_zenodo.sh                 # genomes, plasmids, prebuilt catalogue -> data/
-python ../../tools/spikein.py build \
-    --events events.tsv --genomes genomes.tsv --elements elements.tsv --replicons replicons.tsv \
-    --out-dir build --window 300000 \
-    --timepoints 2020-03-20,2020-03-22,2020-03-24,2020-03-27,2020-03-29,2020-03-31,2020-04-03,2020-04-07,2020-04-10 \
-    --timepoint-days 0,2,4,7,9,11,14,18,21 --transfer-index 4 \
-    --compartments ML,INF --observed ML --group SBR
+bash run_oracle.sh 1                 # stage 1  -> build/score.tsv
+bash run_oracle.sh 1b                # stage 1b -> build_chim/score.tsv (reuses build/reads)
 ```
 
-Do **not** pass `--oracle-empty` here: see "The empty contig must stay out of the catalogue"
-below.
+`run_oracle.sh 1` runs `spikein.py build` (with the timepoints, days and transfer index of this
+design), simulates every sample with `spikein.py reads`, runs `snakemake assess call` on
+`build/oracle_catalogue.fa` without GTDB, re-calls with the planted lineages
+(`oracle_lineages.tsv`, `lineage_filter: discordant`) and scores against `build/truth.tsv`.
+Do **not** add `--oracle-empty` to the build: see "The empty contig must stay out of the
+catalogue" below.
 
-**Stage 1, oracle catalogue, no background** (cheap, runs on a small VM): simulate every sample
-with `spikein.py reads`, run the pipeline on `build/oracle_catalogue.fa`, and score. This
-establishes the ceiling — what kairos can do when assembly and the community are not in the way.
+**Stage 1, oracle catalogue, no background** (cheap, runs on a small VM) establishes the
+ceiling — what kairos can do when assembly and the community are not in the way.
 
-**Stage 1b, chimeric decoys**: build them and append them to the oracle catalogue.
-
-```bash
-python ../../tools/spikein.py chimeras --pairs chimera_pairs.tsv --out-dir chimeras \
-    --element data/plasmids/IS_to_introduce.single.fasta
-cat build/oracle_catalogue.fa chimeras/chimeras.fa > build_chim/oracle_catalogue.fa
-```
+**Stage 1b, chimeric decoys**: `run_oracle.sh 1b` builds the decoys with `spikein.py chimeras`,
+appends them to the oracle catalogue in `build_chim/`, and reruns on stage 1's reads.
 
 **Stage 2, published catalogue and real backgrounds** (HPC). The reads are the same planted
-reads as stage 1, with one real SBR run prepended per sample:
+reads as stage 1, with one real SBR run prepended per sample. Run stages 1 and 1b first: the
+reads job rewrites `build/reads` in place.
 
 ```bash
-bash fetch_reads.sh                                  # 18 runs, ~90 Gb of bases
+bash fetch_reads.sh                  # 18 runs, ~90 Gb; login/transfer node, re-run to resume
 n=$(( $(wc -l < build/samples.tsv) - 2 ))
 BUILD=$PWD/build BACKGROUNDS=$PWD/backgrounds.tsv SIM=iss \
     sbatch --array=0-$n ../../slurm/spikein_reads.sbatch
 
-BUILD=build bash make_stage2_catalogue.sh            # -> stage2/catalogue.fa
+BUILD=build bash make_stage2_catalogue.sh            # -> stage2/catalogue.fa, stage2/samples.tsv
 cd ../..
-sbatch slurm/kairos_driver.sbatch                    # with the config below
-```
-
-The run uses `benchmarks/sbr_spikein/config.yaml` on top of `config/config.yaml`:
-
-```bash
-snakemake assess call --configfile config/config.yaml benchmarks/sbr_spikein/config.yaml
+EXTRA_CONFIG=benchmarks/sbr_spikein/config.yaml sbatch slurm/kairos_driver.sbatch assess call
 ```
 
 `make_stage2_catalogue.sh` refuses a build that still contains the empty recipient contig, for

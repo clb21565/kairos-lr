@@ -7,9 +7,11 @@
 #   sbatch slurm/kairos_driver.sbatch                      # everything the inputs allow
 #   sbatch slurm/kairos_driver.sbatch detect               # one stage: detect | assess | call
 #   WORKDIR=/projects/MA/HGT/kairos_run1 sbatch slurm/kairos_driver.sbatch
+#   EXTRA_CONFIG=benchmarks/sbr_spikein/config.yaml sbatch slurm/kairos_driver.sbatch assess call
 #
 # WORKDIR holds config.yaml (copied from config/config.yaml and edited), the sample sheet
 # and results/. Default: the current directory.
+# EXTRA_CONFIG: more config files (space-separated) layered on top, e.g. a benchmark's overrides.
 #SBATCH --job-name=kairos_driver
 #SBATCH --output=kairos_driver_%j.out
 #SBATCH --partition=shared
@@ -28,5 +30,6 @@ conda activate kairos-lr
 CONFIG="$WORKDIR/config.yaml"
 [[ -f "$CONFIG" ]] || CONFIG="$REPO/config/config.yaml"
 
-snakemake -s "$REPO/Snakefile" -d "$WORKDIR" --configfile "$CONFIG" \
+# shellcheck disable=SC2086
+snakemake -s "$REPO/Snakefile" -d "$WORKDIR" --configfile "$CONFIG" ${EXTRA_CONFIG:-} \
     --profile "$REPO/profiles/slurm" "$@"
