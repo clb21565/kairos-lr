@@ -100,7 +100,9 @@ reads as stage 1, with one real SBR run prepended per sample. Run stages 1 and 1
 reads job rewrites `build/reads` in place.
 
 ```bash
-bash fetch_reads.sh                  # 18 runs, ~90 Gb; login/transfer node, re-run to resume
+bash fetch_reads.sh                  # 18 runs, ~90 Gb; re-run to resume
+#   or as a SLURM array (needs internet on compute nodes), one task per run, from the repo root:
+#   sbatch --array=0-17%6 slurm/fetch_reads.sbatch
 n=$(( $(wc -l < build/samples.tsv) - 2 ))
 BUILD=$PWD/build BACKGROUNDS=$PWD/backgrounds.tsv SIM=iss \
     sbatch --array=0-$n ../../slurm/spikein_reads.sbatch

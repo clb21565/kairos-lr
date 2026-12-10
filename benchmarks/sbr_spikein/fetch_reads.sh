@@ -1,7 +1,7 @@
 #!/bin/bash
 # Download the background runs of runs.tsv (18 runs, ~90 Gb of bases) from ENA.
-# Run from benchmarks/sbr_spikein: bash fetch_reads.sh
-# Needs internet: on most HPCs run it on a login/transfer node, not a compute node.
+# Run from benchmarks/sbr_spikein: bash fetch_reads.sh [RUN ...]   (default: every run)
+# Needs internet. As a SLURM job (one array task per run): see slurm/fetch_reads.sbatch.
 # Re-running is safe: finished files are checked (md5) and skipped, partial ones resumed.
 # The ENA API is flaky (calls sometimes hang), so every request is retried, and
 # each file is fetched over HTTPS with FTP as fallback (some networks block one).
@@ -47,7 +47,9 @@ fetch() {  # path md5 out
     return 1
 }
 
-for run in $(awk -F'\t' 'NR>1 {print $6}' runs.tsv); do
+runs=("$@")
+[ ${#runs[@]} -gt 0 ] || mapfile -t runs < <(awk -F'\t' 'NR>1 {print $6}' runs.tsv)
+for run in "${runs[@]}"; do
     echo "== $run"
     report=$(ena_report "$run") || { echo "  no file report for $run" >&2; failed+=("$run"); continue; }
     IFS=$'\t' read -r _ ftps md5s <<< "$report"
@@ -61,4 +63,4 @@ done
 if [ ${#failed[@]} -gt 0 ]; then
     echo "FAILED: ${failed[*]} -- re-run to resume" >&2; exit 1
 fi
-echo "all runs downloaded and md5-verified"
+echo "${#runs[@]} run(s) downloaded and verified"
