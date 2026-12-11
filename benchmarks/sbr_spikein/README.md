@@ -112,6 +112,28 @@ cd ../..
 EXTRA_CONFIG=benchmarks/sbr_spikein/config.yaml sbatch slurm/kairos_driver.sbatch assess call
 ```
 
+**Stage 2 as actually run (2026-12-11): without `SBR_2020-04-10_INF`.** Its background,
+`SRR26192789` (influent rep3 of the 04-07 batch), would not download on the HPC: the
+compute-node transfers failed md5 twice, and later neither login nor compute nodes could
+connect to ENA at all. ENA's file server was also refusing connections intermittently that day
+(a download elsewhere needed ~10 retries and then passed md5). The sample was dropped rather
+than chased: influent only feeds the seen-before prior, the last date can precede nothing, the
+call fires in mixed liquor from 04-03, and the 04-03 and 04-07 influent replicates come from
+the same batch. To reproduce: simulate reads with `--array=0-16` (row 17 is that sample) and,
+after `make_stage2_catalogue.sh`, drop it from the sheet, or its planted-only reads from stage 1
+join the run without a background:
+
+```bash
+grep -v '^SBR_2020-04-10_INF' stage2/samples.tsv > stage2/s.tmp && mv stage2/s.tmp stage2/samples.tsv
+```
+
+**`iss` and CPUs.** `iss generate --coverage_file` hands each CPU a share of the genomes; a CPU
+left without one writes no temp file, and `iss` then crashes joining them
+(`FileNotFoundError: .../iss.tmp.1_R1.fastq`). Influent samples hold only two planted
+sequences, so they hit this with 8 CPUs. `spikein.py` now always runs `iss` on one CPU (the
+planted samples are a few hundred kb, so this costs little); with an older checkout, submit
+the reads array with `sbatch --cpus-per-task=1`.
+
 `make_stage2_catalogue.sh` refuses a build that still contains the empty recipient contig, for
 the reason in the next-but-one section. Set `CHIMERAS=chimeras/chimeras.fa` to carry the decoys
 into stage 2 as well.
