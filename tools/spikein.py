@@ -383,8 +383,11 @@ def simulate(comp, variants, sample, read_type, simulator, out_dir, background, 
             cov = os.path.join(tmp, "coverage.tsv")
             rows[["seq_id", "depth"]].to_csv(cov, sep="\t", header=False, index=False)
             prefix = os.path.join(tmp, "iss")
+            # --cpus 1: iss with --coverage_file gives workers no reads when a sample has fewer
+            # genomes than cpus, then crashes concatenating their missing iss.tmp.<i> files.
+            # Planted samples are a few hundred kb, so one cpu costs little.
             subprocess.run(["iss", "generate", "--genomes", fa, "--coverage_file", cov,
-                            "--model", iss_model, "--output", prefix, "--cpus", str(threads),
+                            "--model", iss_model, "--output", prefix, "--cpus", "1",
                             "--seed", str(seed), "--compress"], check=True)
             sim_parts["R1"].append(prefix + "_R1.fastq.gz")
             sim_parts["R2"].append(prefix + "_R2.fastq.gz")
