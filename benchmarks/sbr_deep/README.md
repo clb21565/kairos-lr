@@ -32,6 +32,9 @@ connection (0.6-2 MB/s measured 2026-12-12, and it refuses about half of new con
 days), so `fetch_reads.sh` splits every file over 512 MB into 8 HTTPS byte ranges fetched in
 parallel, each resumed after a drop; the joined file must match ENA's md5. All 6 tasks at once
 is 48 connections; if ENA refuses many, lower it: `FETCH_SEGMENTS=4` or `--array=0-5%3`.
+A segment keeps trying while bytes arrive and gives up after `FETCH_STALLS` (30) attempts in
+a row with nothing (about an hour); each array task then waits 10 min and resumes, up to
+`FETCH_ROUNDS` (12) rounds. The log prints MB so far and MB/s every 10 min.
 Re-submit to resume: finished files are skipped, segments in `reads/<file>.segs/` continue
 with every byte already received. Joining needs about twice the largest file free (47 GB).
 Check speed first (one segment-sized range, from a compute node):

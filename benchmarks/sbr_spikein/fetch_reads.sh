@@ -14,6 +14,7 @@
 set -uo pipefail
 SEGMENTS=${FETCH_SEGMENTS:-8}
 SEG_MIN=${FETCH_SEG_MIN:-536870912}
+STALLS=${FETCH_STALLS:-30}
 mkdir -p reads
 failed=()
 
@@ -41,21 +42,26 @@ check() {  # md5 file: md5sum, or gzip -t when md5 is "-"
 size() { stat -c %s "$1" 2>/dev/null || echo 0; }
 
 get_range() {  # url start end file: append bytes start..end to file, resuming; 0 when complete
-    local url=$1 a=$2 b=$3 f=$4 len=$(( $3 - $2 + 1 )) have try code
-    for try in 1 2 3 4 5 6 7 8 9 10; do
+    # Keeps trying while bytes arrive; gives up after FETCH_STALLS attempts in a row that
+    # got nothing (default 30, with waits up to 2 min: about an hour of ENA refusing us).
+    local url=$1 a=$2 b=$3 f=$4 len=$(( $3 - $2 + 1 )) have before stalls=0 code
+    while :; do
         have=$(size "$f")
         [ "$have" -gt "$len" ] && { rm -f "$f"; have=0; }
         [ "$have" -eq "$len" ] && return 0
         # One attempt per curl call, appended straight to the segment, so a killed job keeps
         # every byte it got. Only a 206 (ranged) reply is a valid continuation: else roll back.
+        before=$have
         curl -sS -f --connect-timeout 30 --speed-limit 10000 --speed-time 120 \
             -r "$(( a + have ))-$b" -D "$f.hdr" "$url" 2>/dev/null >> "$f"
         code=$(awk 'NR == 1 {print $2}' "$f.hdr" 2>/dev/null); rm -f "$f.hdr"
         [ "$code" = 206 ] || truncate -s "$have" "$f"
-        [ "$(size "$f")" -eq "$len" ] && return 0
-        sleep $(( try * 3 ))
+        have=$(size "$f")
+        [ "$have" -eq "$len" ] && return 0
+        if [ "$have" -gt "$before" ]; then stalls=0; else stalls=$(( stalls + 1 )); fi
+        [ "$stalls" -ge "$STALLS" ] && return 1
+        sleep $(( stalls * 4 > 120 ? 120 : stalls * 4 + 1 ))
     done
-    return 1
 }
 
 fetch_segmented() {  # path md5 bytes out: parallel byte ranges over HTTPS, then join + check
@@ -68,9 +74,15 @@ fetch_segmented() {  # path md5 bytes out: parallel byte ranges over HTTPS, then
         a=$(( i * seg )); b=$(( a + seg - 1 )); [ "$b" -ge "$bytes" ] && b=$(( bytes - 1 ))
         get_range "$url" "$a" "$b" "$dir/$(printf '%03d' "$i")" & pids+=($!)
     done
+    (   # progress every 10 min: bytes so far and speed since the last line
+        last=$(du -sb "$dir" | cut -f1); while sleep 600; do
+            now=$(du -sb "$dir" 2>/dev/null | cut -f1) || exit 0
+            echo "  $(date +%H:%M) $(basename "$out"): $(( now / 1048576 )) of $(( bytes / 1048576 )) MB, $(( (now - last) / 1048576 / 600 )) MB/s"
+            last=$now; done ) & local prog=$!
     for i in "${!pids[@]}"; do wait "${pids[$i]}" || bad=$(( bad + 1 )); done
+    pkill -P "$prog" 2>/dev/null; kill "$prog" 2>/dev/null; wait "$prog" 2>/dev/null
     if [ "$bad" -gt 0 ]; then
-        echo "  $bad of $n segments incomplete; kept in $dir: re-run to resume" >&2; return 1
+        echo "  $bad of $n segments stalled; $(( $(du -sb "$dir" | cut -f1) / 1048576 )) of $(( bytes / 1048576 )) MB kept in $dir" >&2; return 1
     fi
     cat "$dir"/[0-9][0-9][0-9] > "$out.part"
     if [ "$(size "$out.part")" -eq "$bytes" ] && check "$md5" "$out.part"; then

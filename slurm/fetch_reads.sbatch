@@ -38,7 +38,12 @@ curl -sS -o /dev/null --connect-timeout 15 -m 30 https://www.ebi.ac.uk/ena/porta
 if [ -n "${SLURM_ARRAY_TASK_ID:-}" ]; then
     run=$(awk -F'\t' -v i="$SLURM_ARRAY_TASK_ID" 'NR == i + 2 {print $6}' "$RUNS_FILE")
     [ -n "$run" ] || { echo "no row $SLURM_ARRAY_TASK_ID in $RUNS_FILE" >&2; exit 1; }
-    bash fetch_reads.sh "$run"
+    # ENA has bad hours: retry the whole run (segments resume) for up to FETCH_ROUNDS rounds
+    for round in $(seq 1 "${FETCH_ROUNDS:-12}"); do
+        bash fetch_reads.sh "$run" && exit 0
+        echo "round $round incomplete; waiting 10 min, then resuming"; sleep 600
+    done
+    exit 1
 else
     mapfile -t runs < <(awk -F'\t' 'NR > 1 {print $6}' "$RUNS_FILE")
     bash fetch_reads.sh "${runs[@]}"
