@@ -33,6 +33,13 @@ set-resources:
     runtime: 1440
   diamond_annotate:
     mem_mb: 64000
+  # detect_state works one observation at a time and insitu keeps only segments present
+  # somewhere, but a real catalogue still gives millions of segments (SBR stage 2: 1.6 M
+  # events OOM'd detect_state at the 16 G default)
+  detect_state:
+    mem_mb: 64000
+  insitu:
+    mem_mb: 128000
   # align / index_* memory scales with catalogue size inside the rules (assess.smk)
   align:
     runtime: 2880

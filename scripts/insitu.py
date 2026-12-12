@@ -94,6 +94,29 @@ def combine_samples(st):
     return best.drop(columns=["_rank", "_n"])
 
 
+def read_states(path, chunksize=2_000_000):
+    """states.tsv -> (state rows of segments present in at least one row, every observation).
+
+    Every lookup in call_group is on a segment that is present somewhere (a recipient must turn
+    present, a donor must be present), so other segments are dropped before combine_samples; with a
+    real catalogue states.tsv has millions of segments x observations. Times and compartments come
+    from all observations, not only those with a present segment."""
+    dtype = {"group": str, "timepoint": str, "compartment": str}
+    opts = dict(sep="\t", dtype=dtype, keep_default_na=False, na_values=[""])
+    obs_key = ["group", "timepoint", "compartment"]
+    present, obs = set(), []
+    for c in pd.read_csv(path, usecols=obs_key + ["segment_id", "state"], chunksize=chunksize, **opts):
+        present.update(c.loc[c["state"] == "present", "segment_id"])
+        obs.append(c[obs_key].drop_duplicates())
+    obs = pd.concat(obs).drop_duplicates()
+    obs[["group", "compartment"]] = obs[["group", "compartment"]].fillna("")
+    obs = obs.drop_duplicates().reset_index(drop=True)
+    st = pd.concat([c[c["segment_id"].isin(present)]
+                    for c in pd.read_csv(path, chunksize=chunksize, **opts)], ignore_index=True)
+    st[["group", "compartment"]] = st[["group", "compartment"]].fillna("")
+    return combine_samples(st), obs
+
+
 def time_order(values):
     """Map each timepoint label to its rank."""
     vals = pd.Series(sorted(set(values)))
@@ -144,10 +167,13 @@ def lineage_relation(a, b):
 
 
 class Group:
-    def __init__(self, st, observed, prior):
+    def __init__(self, st, observed, prior, obs=None):
+        """st: state rows (with t); obs: every (t, compartment) observed in the group, defaults to
+        those in st. main() passes it because st only keeps segments present somewhere."""
         self.observed, self.prior = observed, prior
-        self.times = sorted(st["t"].unique())
-        self.prior_times = sorted(st.loc[st["compartment"].isin(prior), "t"].unique())
+        obs = st if obs is None else obs
+        self.times = sorted(obs["t"].unique())
+        self.prior_times = sorted(obs.loc[obs["compartment"].isin(prior), "t"].unique())
         idx = st.set_index(["segment_id", "t", "compartment"])
         self.state = idx["state"].to_dict()
         self.row = idx
@@ -186,8 +212,8 @@ class Group:
         return [self.state.get((seg, t, f)) for f in compartments if (seg, t, f) in self.state]
 
 
-def call_group(g, st, ev, observed, prior, seg_contig):
-    grp = Group(st, observed, prior)
+def call_group(g, st, ev, observed, prior, seg_contig, obs=None):
+    grp = Group(st, observed, prior, obs)
     rows = {}
     for e in ev.itertuples(index=False):
         for rec, don in ((e.segment_1, e.segment_2), (e.segment_2, e.segment_1)):
@@ -253,10 +279,7 @@ def call_group(g, st, ev, observed, prior, seg_contig):
 
 def main(argv=None):
     args = parse_args(argv)
-    st = pd.read_csv(args.states, sep="\t", dtype={"group": str, "timepoint": str, "compartment": str},
-                     keep_default_na=False, na_values=[""])
-    st[["group", "compartment"]] = st[["group", "compartment"]].fillna("")
-    st = combine_samples(st)
+    st, obs = read_states(args.states)
     seg = pd.read_csv(args.segments, sep="\t", keep_default_na=False)
     seg_contig = dict(zip(seg["segment_id"], seg["contig"]))
     ev = pd.read_csv(args.event_segments, sep="\t", keep_default_na=False)
@@ -268,7 +291,7 @@ def main(argv=None):
         if c not in ev.columns:
             ev[c] = ""
 
-    compartments = set(st["compartment"])
+    compartments = set(obs["compartment"])
     observed = set(args.observed.split(",")) - {""} or compartments
     prior = set(args.prior.split(",")) - {""} or compartments
     for name, fs in (("--observed", observed), ("--prior", prior)):
@@ -276,11 +299,13 @@ def main(argv=None):
             sys.exit(f"{name}: compartments not in the sample sheet: {', '.join(sorted(fs - compartments))}")
 
     rows = []
-    for g, gst in st.groupby("group"):
-        order = time_order(gst["timepoint"])
+    for g, gobs in obs.groupby("group"):
+        order = time_order(gobs["timepoint"])
+        gobs = gobs.assign(t=gobs["timepoint"].map(order))
+        gst = st[st["group"] == g]
         gst = gst.assign(t=gst["timepoint"].map(order))
         label = {v: k for k, v in order.items()}
-        for r in call_group(g, gst, ev, observed, prior, seg_contig):
+        for r in call_group(g, gst, ev, observed, prior, seg_contig, gobs):
             r["timepoint"] = label[r.pop("t")]
             r["prev_timepoint"] = label.get(r.pop("prev_t"), "")
             r["donor_last_timepoint"] = label.get(r.pop("donor_last_t"), "")

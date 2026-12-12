@@ -51,7 +51,6 @@ site, when it exists; rough, because pairs and reads are mixed).
 """
 
 import argparse
-import math
 import os
 import sys
 
@@ -96,10 +95,15 @@ def parse_args(argv=None):
 
 
 def poisson_cdf_below(k, lam):
-    """P(N < k) for N ~ Poisson(lam)."""
-    if lam <= 0:
-        return 1.0
-    return sum(math.exp(-lam) * lam ** i / math.factorial(i) for i in range(k))
+    """P(N < k) for N ~ Poisson(lam); lam may be a scalar or an array (vectorised)."""
+    lam = np.asarray(lam, dtype=float)
+    term = np.exp(-lam)
+    total = np.zeros_like(lam)
+    for i in range(k):
+        total = total + term
+        term = term * lam / (i + 1)
+    out = np.where(lam <= 0, 1.0, total)
+    return float(out) if out.ndim == 0 else out
 
 
 def segments_from_events(events):
@@ -126,13 +130,15 @@ def segments_from_events(events):
     return seg, sides[["event_id", "side", "segment_id"]]
 
 
-def load_counts(samples, counts_dir):
+def load_counts(samples, counts_dir, contigs=None):
+    """Counts for the given samples; contig counts only for `contigs` (the segments' hosts) if given."""
     bp, es, ct = [], [], []
     for s in samples["sample"]:
         d = os.path.join(counts_dir, s)
         bp.append(pd.read_csv(os.path.join(d, f"{s}.breakpoint_counts.tsv"), sep="\t"))
         es.append(pd.read_csv(os.path.join(d, f"{s}.empty_site_counts.tsv"), sep="\t"))
-        ct.append(pd.read_csv(os.path.join(d, f"{s}.contig_counts.tsv"), sep="\t"))
+        c = pd.read_csv(os.path.join(d, f"{s}.contig_counts.tsv"), sep="\t")
+        ct.append(c[c["contig"].isin(contigs)] if contigs is not None else c)
     meta = samples[["sample"] + OBS]
     return [pd.concat(x, ignore_index=True).merge(meta, on="sample") for x in (bp, es, ct)]
 
@@ -206,7 +212,7 @@ def call_states(seg, bp, es, ct, args, keys=OBS):
     st[["n", "n_span", "lam", "n_breakpoints"]] = st[["n", "n_span", "lam", "n_breakpoints"]].fillna(0)
     st["empty"] = st["empty"].where(st["empty_site"] != "", float("nan"))
 
-    p_miss = st["lam"].apply(lambda lam: poisson_cdf_below(k, lam * f))
+    p_miss = pd.Series(poisson_cdf_below(k, st["lam"].to_numpy() * f), index=st.index)
     st["p_miss"] = p_miss.round(4)
     st["state"] = "undetermined"
     st.loc[(st["n_breakpoints"] > 0) & (p_miss <= args.alpha), "state"] = "absent"
@@ -239,20 +245,36 @@ def main(argv=None):
                          dtype={"bp_left_1": str, "bp_right_1": str, "empty_site_1": str,
                                 "bp_left_2": str, "bp_right_2": str, "empty_site_2": str})
     seg, sides = segments_from_events(events)
-    bp, es, ct = load_counts(samples, args.counts_dir)
-    if args.pool == "sample":
-        states = call_states(seg, bp, es, ct, args, OBS + ["sample"]).rename(columns={"sample": "samples"})
-    else:
-        states = call_states(seg, bp, es, ct, args)
-        members = samples.groupby(OBS)["sample"].apply(lambda x: ",".join(x)).rename("samples").reset_index()
-        states = states.merge(members, on=OBS, how="left")
-    states.insert(len(OBS), "samples", states.pop("samples"))
+    # one observation (or one sample, --pool sample) at a time, written as it goes: memory then
+    # scales with the number of segments, not segments x observations (stage 2: 1.6 M events)
+    keys = OBS + ["sample"] if args.pool == "sample" else OBS
+    members = samples.groupby(OBS)["sample"].apply(lambda x: ",".join(x)).rename("samples").reset_index()
+    host_contigs = set(seg["contig"])
+    counts = {}
+    n_units = 0
+    first = True
+    for _, unit in samples.groupby(keys, sort=False):   # sample-sheet order, as before
+        bp, es, ct = load_counts(unit, args.counts_dir, host_contigs)
+        states = call_states(seg, bp, es, ct, args, keys)
+        del bp, es, ct
+        if args.pool == "sample":
+            states = states.rename(columns={"sample": "samples"})
+        else:
+            states = states.merge(members, on=OBS, how="left")
+        states.insert(len(OBS), "samples", states.pop("samples"))
+        states.to_csv(args.out_states, sep="\t", index=False, header=first, mode="w" if first else "a")
+        first = False
+        for k, v in states["state"].value_counts().items():
+            counts[k] = counts.get(k, 0) + v
+        n_units += states[OBS + ["samples"]].drop_duplicates().shape[0]
+        del states
+    if first:   # empty sample sheet
+        pd.DataFrame(columns=OBS + ["samples", "segment_id", "state"]).to_csv(args.out_states, sep="\t", index=False)
 
     seg_out = seg.merge(
         sides.groupby("segment_id")["event_id"].apply(lambda x: ";".join(sorted(set(x)))).rename("events"),
         on="segment_id")
     seg_out.to_csv(args.out_segments, sep="\t", index=False)
-    states.to_csv(args.out_states, sep="\t", index=False)
     ev_seg = (sides.pivot(index="event_id", columns="side", values="segment_id")
               .rename(columns={1: "segment_1", 2: "segment_2"}).reset_index())
     # how well build_features placed the segment ends; insitu leaves unrefined events out
@@ -260,9 +282,9 @@ def main(argv=None):
     if quality:
         ev_seg = ev_seg.merge(events[["event_id"] + quality], on="event_id", how="left")
     ev_seg.to_csv(args.out_event_segments, sep="\t", index=False)
-    print(f"{len(seg)} segments x {len(states[OBS + ['samples']].drop_duplicates())} "
+    print(f"{len(seg)} segments x {n_units} "
           f"{'samples' if args.pool == 'sample' else 'observations'}: "
-          + ", ".join(f"{k} {v}" for k, v in states["state"].value_counts().items()), file=sys.stderr)
+          + ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1])), file=sys.stderr)
 
 
 if __name__ == "__main__":
