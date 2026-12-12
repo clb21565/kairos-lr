@@ -7,7 +7,13 @@
 # file stops two jobs writing the same download (the second skips it and says so).
 # The ENA API is flaky (calls sometimes hang), so every request is retried, and
 # each file is fetched over HTTPS with FTP as fallback (some networks block one).
+# Segmented download: a file over FETCH_SEG_MIN bytes (default 512 MB) is fetched as
+# FETCH_SEGMENTS (default 8) HTTPS byte ranges in parallel, since ENA throttles each
+# connection (0.6-2 MB/s measured 2026-12-12). Segments sit in reads/<file>.segs/ and resume
+# on re-run; the joined file is md5-checked like any other. FETCH_SEGMENTS=1 turns it off.
 set -uo pipefail
+SEGMENTS=${FETCH_SEGMENTS:-8}
+SEG_MIN=${FETCH_SEG_MIN:-536870912}
 mkdir -p reads
 failed=()
 
@@ -34,6 +40,47 @@ check() {  # md5 file: md5sum, or gzip -t when md5 is "-"
 
 size() { stat -c %s "$1" 2>/dev/null || echo 0; }
 
+get_range() {  # url start end file: append bytes start..end to file, resuming; 0 when complete
+    local url=$1 a=$2 b=$3 f=$4 len=$(( $3 - $2 + 1 )) have try code
+    for try in 1 2 3 4 5 6 7 8 9 10; do
+        have=$(size "$f")
+        [ "$have" -gt "$len" ] && { rm -f "$f"; have=0; }
+        [ "$have" -eq "$len" ] && return 0
+        # One attempt per curl call, appended straight to the segment, so a killed job keeps
+        # every byte it got. Only a 206 (ranged) reply is a valid continuation: else roll back.
+        curl -sS -f --connect-timeout 30 --speed-limit 10000 --speed-time 120 \
+            -r "$(( a + have ))-$b" -D "$f.hdr" "$url" 2>/dev/null >> "$f"
+        code=$(awk 'NR == 1 {print $2}' "$f.hdr" 2>/dev/null); rm -f "$f.hdr"
+        [ "$code" = 206 ] || truncate -s "$have" "$f"
+        [ "$(size "$f")" -eq "$len" ] && return 0
+        sleep $(( try * 3 ))
+    done
+    return 1
+}
+
+fetch_segmented() {  # path md5 bytes out: parallel byte ranges over HTTPS, then join + check
+    local path=$1 md5=$2 bytes=$3 out=$4 dir=$4.segs n=$SEGMENTS seg i a b pids=() bad=0 t0=$SECONDS
+    local url=https://$path
+    mkdir -p "$dir"
+    seg=$(( (bytes + n - 1) / n ))
+    echo "  fetching $url as $n parallel segments"
+    for (( i = 0; i < n; i++ )); do
+        a=$(( i * seg )); b=$(( a + seg - 1 )); [ "$b" -ge "$bytes" ] && b=$(( bytes - 1 ))
+        get_range "$url" "$a" "$b" "$dir/$(printf '%03d' "$i")" & pids+=($!)
+    done
+    for i in "${!pids[@]}"; do wait "${pids[$i]}" || bad=$(( bad + 1 )); done
+    if [ "$bad" -gt 0 ]; then
+        echo "  $bad of $n segments incomplete; kept in $dir: re-run to resume" >&2; return 1
+    fi
+    cat "$dir"/[0-9][0-9][0-9] > "$out.part"
+    if [ "$(size "$out.part")" -eq "$bytes" ] && check "$md5" "$out.part"; then
+        mv -f "$out.part" "$out"; rm -rf "$dir"
+        echo "  ok $out ($(( bytes / 1048576 / (SECONDS - t0 + 1) )) MB/s)"; return 0
+    fi
+    echo "  $out: joined segments fail the ${md5:0:8}.. check: deleting them, falling back" >&2
+    rm -rf "$dir" "$out.part"; return 2
+}
+
 fetch() {  # path md5 bytes out
     local path=$1 md5=$2 bytes=$3 out=$4 part=$4.part proto got lock rc
     exec {lock}> "$out.lock"
@@ -47,6 +94,14 @@ fetch() {  # path md5 bytes out
     if [ -e "$out" ]; then
         echo "  $out ($(size "$out") bytes) fails its check: resuming it as $part" >&2
         mv -f "$out" "$part"
+    fi
+    if [ "$SEGMENTS" -gt 1 ] && [ "$bytes" != - ] && [ "$md5" != - ] && [ "$bytes" -gt "$SEG_MIN" ]; then
+        fetch_segmented "$path" "$md5" "$bytes" "$out"; rc=$?
+        exec {lock}>&-
+        [ "$rc" -eq 0 ] && return 0
+        [ "$rc" -eq 1 ] && return 1   # network trouble: the segments resume on the next run
+        exec {lock}> "$out.lock"; flock -n "$lock" || return 1
+        echo "  corrupt after joining: one stream at a time instead" >&2
     fi
     for proto in https ftp https ftp; do
         if [ "$bytes" != - ] && [ "$(size "$part")" -gt "$bytes" ]; then

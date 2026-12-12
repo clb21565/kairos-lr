@@ -10,14 +10,16 @@
 # some runs, give the array the matching row indices (0 = first run in runs.tsv).
 # Without --array the job fetches every run, one after another.
 # RUNS_FILE: another run table with the run accession in column 6, e.g. the SBR deep samples:
-#   RUNS_FILE=benchmarks/sbr_deep/runs.tsv sbatch --array=0-5%3 slurm/fetch_reads.sbatch
+#   RUNS_FILE=benchmarks/sbr_deep/runs.tsv sbatch --array=0-5 slurm/fetch_reads.sbatch
+# Large files go as FETCH_SEGMENTS (default 8) parallel byte ranges (see fetch_reads.sh);
+# sbatch passes the environment, so FETCH_SEGMENTS=4 sbatch ... works.
 # Reads always land in benchmarks/sbr_spikein/reads.
 #SBATCH --job-name=kairos_fetch_reads
 #SBATCH --output=kairos_fetch_reads_%A_%a.out
 #SBATCH --partition=shared
-#SBATCH --cpus-per-task=1
+#SBATCH --cpus-per-task=2
 #SBATCH --mem=2G
-#SBATCH --time=1-00:00:00
+#SBATCH --time=2-00:00:00
 
 set -euo pipefail
 SUBMIT=${SLURM_SUBMIT_DIR:-$(pwd)}

@@ -22,10 +22,20 @@ Dates and compartments from SRA BioSample metadata, not the run aliases (see
 Run from the repo root, after stage 2 (reuses its catalogue, detect and GTDB taxonomy):
 
 ```bash
-RUNS_FILE=benchmarks/sbr_deep/runs.tsv sbatch --array=0-5%3 slurm/fetch_reads.sbatch   # 6 runs, ~295 Gb of bases
+RUNS_FILE=benchmarks/sbr_deep/runs.tsv sbatch --array=0-5 slurm/fetch_reads.sbatch   # 6 runs, 116 GB gz
 EXTRA_CONFIG=benchmarks/sbr_deep/config.yaml sbatch slurm/kairos_driver.sbatch assess call
 python tools/call_funnel.py --call-dir results/call_deep --observed ML
 ```
+
+Download: 12 files, 5.8-23.3 GB each (SRR26192775 is 2 x 23.3 GB). ENA throttles each
+connection (0.6-2 MB/s measured 2026-12-12, and it refuses about half of new connections on bad
+days), so `fetch_reads.sh` splits every file over 512 MB into 8 HTTPS byte ranges fetched in
+parallel, each resumed after a drop; the joined file must match ENA's md5. All 6 tasks at once
+is 48 connections; if ENA refuses many, lower it: `FETCH_SEGMENTS=4` or `--array=0-5%3`.
+Re-submit to resume: finished files are skipped, segments in `reads/<file>.segs/` continue
+with every byte already received. Joining needs about twice the largest file free (47 GB).
+Check speed first (one segment-sized range, from a compute node):
+`srun -p shared curl -s -r 0-104857599 -o /dev/null -w '%{speed_download}\n' https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR261/077/SRR26192777/SRR26192777_1.fastq.gz`
 
 Outputs go to `results/call_deep` (config `call_dir`), so stage 2's `results/call` stays.
 No planted reads: every call is native. The 4 planted contigs remain in the catalogue so detect
