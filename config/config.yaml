@@ -20,6 +20,8 @@ catalogue_name: catalogue
 # Sample sheet (TSV) for assess / call; see config/samples.example.tsv.
 # Leave empty to run detect only.
 samples: ""
+call_dir: results/call      # where call writes states and in situ events; a second call run
+                            # (other samples, same catalogue) can keep its own, e.g. results/call_deep
 
 
 # ── Reference databases ─────────────────────────────────────────────────────

@@ -25,6 +25,8 @@ THREADS = config["threads"]
 CATALOGUE = config["catalogue"]
 CAT = config["catalogue_name"]
 DET = f"results/detect/{CAT}"
+# call outputs; set call_dir to keep a second call run (other samples, same catalogue) apart
+CALLDIR = config.get("call_dir") or "results/call"
 
 # ── Samples (only needed for assess / call) ─────────────────────────────────
 SAMPLES = None
@@ -139,10 +141,10 @@ def assess_targets():
 def call_targets():
     if SAMPLES is None:
         return []
-    targets = ["results/call/states.tsv"]
+    targets = [f"{CALLDIR}/states.tsv"]
     # in situ calls need every sample placed in time
     if "timepoint" in SAMPLES and (SAMPLES["timepoint"] != "").all():
-        targets.append("results/call/insitu_events.tsv")
+        targets.append(f"{CALLDIR}/insitu_events.tsv")
     return targets
 
 rule all:

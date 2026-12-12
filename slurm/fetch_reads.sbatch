@@ -9,6 +9,9 @@
 # Re-submitting is safe: verified files are skipped and partial ones resumed. To redo only
 # some runs, give the array the matching row indices (0 = first run in runs.tsv).
 # Without --array the job fetches every run, one after another.
+# RUNS_FILE: another run table with the run accession in column 6, e.g. the SBR deep samples:
+#   RUNS_FILE=benchmarks/sbr_deep/runs.tsv sbatch --array=0-5%3 slurm/fetch_reads.sbatch
+# Reads always land in benchmarks/sbr_spikein/reads.
 #SBATCH --job-name=kairos_fetch_reads
 #SBATCH --output=kairos_fetch_reads_%A_%a.out
 #SBATCH --partition=shared
@@ -21,6 +24,9 @@ SUBMIT=${SLURM_SUBMIT_DIR:-$(pwd)}
 REPO=${REPO:-$(git -C "$SUBMIT" rev-parse --show-toplevel)}
 DIR=$REPO/benchmarks/sbr_spikein
 [ -f "$DIR/fetch_reads.sh" ] || { echo "no benchmarks/sbr_spikein/fetch_reads.sh under $REPO; set REPO" >&2; exit 1; }
+RUNS_FILE=${RUNS_FILE:-$DIR/runs.tsv}
+case $RUNS_FILE in /*) ;; *) RUNS_FILE=$REPO/$RUNS_FILE ;; esac
+[ -f "$RUNS_FILE" ] || { echo "no run table $RUNS_FILE" >&2; exit 1; }
 cd "$DIR"
 
 echo "host $(hostname): checking internet"
@@ -28,9 +34,10 @@ curl -sS -o /dev/null --connect-timeout 15 -m 30 https://www.ebi.ac.uk/ena/porta
     || { echo "cannot reach ENA from $(hostname): no internet on this node?" >&2; exit 1; }
 
 if [ -n "${SLURM_ARRAY_TASK_ID:-}" ]; then
-    run=$(awk -F'\t' -v i="$SLURM_ARRAY_TASK_ID" 'NR == i + 2 {print $6}' runs.tsv)
-    [ -n "$run" ] || { echo "no row $SLURM_ARRAY_TASK_ID in runs.tsv" >&2; exit 1; }
+    run=$(awk -F'\t' -v i="$SLURM_ARRAY_TASK_ID" 'NR == i + 2 {print $6}' "$RUNS_FILE")
+    [ -n "$run" ] || { echo "no row $SLURM_ARRAY_TASK_ID in $RUNS_FILE" >&2; exit 1; }
     bash fetch_reads.sh "$run"
 else
-    bash fetch_reads.sh
+    mapfile -t runs < <(awk -F'\t' 'NR > 1 {print $6}' "$RUNS_FILE")
+    bash fetch_reads.sh "${runs[@]}"
 fi

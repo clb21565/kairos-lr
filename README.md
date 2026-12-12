@@ -95,6 +95,7 @@ Edit `config/config.yaml`. The essentials:
 |---|---|
 | `catalogue` | catalogue FASTA |
 | `samples` | sample sheet (empty: detect only) |
+| `call_dir` | output folder of the call stage (default `results/call`); a second sample set on the same catalogue can use its own and reuse detect |
 | `gtdb_db` | mmseqs-formatted GTDB database (taxonomy, get_hgt, lineage filter). Empty = no taxonomy (toy runs; needs `call.use_taxonomy: false`, `call.lineage_filter: none`) |
 | `features.max_gap`, `features.max_indel` | chaining of alignment pieces into one shared segment |
 | `ripdb`, `mobileog`, `card` | protein databases for annotation (each optional) |

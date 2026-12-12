@@ -1,0 +1,7 @@
+sample	reads	read_type	timepoint	group	compartment
+DEEP_2020-03-20_ML	benchmarks/sbr_spikein/reads/SRR26192777_1.fastq.gz,benchmarks/sbr_spikein/reads/SRR26192777_2.fastq.gz	short_pe	2020-03-20	SBR	ML
+DEEP_2020-03-31_INF_hosp	benchmarks/sbr_spikein/reads/SRR26192772_1.fastq.gz,benchmarks/sbr_spikein/reads/SRR26192772_2.fastq.gz	short_pe	2020-03-31	SBR	INF
+DEEP_2020-03-31_INF_0	benchmarks/sbr_spikein/reads/SRR26192773_1.fastq.gz,benchmarks/sbr_spikein/reads/SRR26192773_2.fastq.gz	short_pe	2020-03-31	SBR	INF
+DEEP_2020-03-31_INF_10	benchmarks/sbr_spikein/reads/SRR26192775_1.fastq.gz,benchmarks/sbr_spikein/reads/SRR26192775_2.fastq.gz	short_pe	2020-03-31	SBR	INF
+DEEP_2020-04-03_INF_10	benchmarks/sbr_spikein/reads/SRR26192774_1.fastq.gz,benchmarks/sbr_spikein/reads/SRR26192774_2.fastq.gz	short_pe	2020-04-03	SBR	INF
+DEEP_2020-04-10_ML	benchmarks/sbr_spikein/reads/SRR26192776_1.fastq.gz,benchmarks/sbr_spikein/reads/SRR26192776_2.fastq.gz	short_pe	2020-04-10	SBR	ML

@@ -1,0 +1,7 @@
+sample	timepoint	days	elapsed	compartment	run	source
+DEEP_2020-03-20_ML	2020-03-20	0	NA	ML	SRR26192777	Reactor 0.1 O1 DEEP
+DEEP_2020-03-31_INF_hosp	2020-03-31	11	NA	INF	SRR26192772	Reactor 0 10%_FEED (hospital; check)
+DEEP_2020-03-31_INF_0	2020-03-31	11	NA	INF	SRR26192773	0% feed, municipal sewage
+DEEP_2020-03-31_INF_10	2020-03-31	11	NA	INF	SRR26192775	10% feed, hospital sewage blend
+DEEP_2020-04-03_INF_10	2020-04-03	14	NA	INF	SRR26192774	10% feed, hospital sewage blend
+DEEP_2020-04-10_ML	2020-04-10	21	NA	ML	SRR26192776	Reactor 0.1 O1 DEEP

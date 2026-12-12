@@ -5,6 +5,7 @@ properties:
   catalogue:       {type: string, description: dereplicated contig catalogue (FASTA)}
   catalogue_name:  {type: string, pattern: "^[A-Za-z0-9_-]+$", default: catalogue}
   samples:         {type: [string, "null"], default: ""}
+  call_dir:        {type: [string, "null"], default: "results/call"}
   gtdb_db:         {type: [string, "null"], default: ""}
   ripdb:           {type: [string, "null"], default: ""}
   mobileog:        {type: [string, "null"], default: ""}

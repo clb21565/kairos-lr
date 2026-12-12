@@ -4,10 +4,8 @@
 # (call.pool: observation, samples pooled) or per sample (call.pool: sample) (detect_state.py), then call in situ HGT events over time (insitu.py).
 #
 # Expects the following to already be defined by the top-level Snakefile:
-#   DET, SAMPLES, CALL, detect_state, insitu
+#   DET, CALLDIR, SAMPLES, CALL, detect_state, insitu
 # ─────────────────────────────────────────────────────────────────────────────
-
-CALLDIR = "results/call"
 
 rule detect_state:
     input:

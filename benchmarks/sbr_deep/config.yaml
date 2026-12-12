@@ -1,0 +1,16 @@
+# SBR deep samples: the in situ call on the 6 deeply sequenced samples of Brown et al. 2024
+# (Nat Commun; mean 36 Gbp), as that paper did, on the stage-2 catalogue of the SBR spike-in.
+# Reuses stage 2's detect and GTDB taxonomy (same catalogue + catalogue_name), keeps its own
+# call outputs in results/call_deep. Run from the repo root after stage 2:
+#   EXTRA_CONFIG=benchmarks/sbr_deep/config.yaml sbatch slurm/kairos_driver.sbatch assess call
+# No planted reads here: every call is native. The 4 planted contigs stay in the catalogue
+# (so detect is reused); ignore events that touch ev0001_* contigs.
+catalogue: benchmarks/sbr_spikein/stage2/catalogue.fa
+catalogue_name: sbr_spikein
+samples: benchmarks/sbr_deep/samples.tsv
+call_dir: results/call_deep
+call:
+  observed_compartments: [ML]   # recipients in mixed liquor: new on 04-10, not seen on 03-20
+  prior_compartments: []        # seen before: ML 03-20 and the influent of 03-31 / 04-03
+  lineage_filter: discordant
+  use_taxonomy: true
