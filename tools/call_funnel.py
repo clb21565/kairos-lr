@@ -11,8 +11,9 @@ can be several GB) and reports, for one group:
   4. the in situ rules replayed per segment (recipient new, donor first) -> candidate calls,
      before the unrefined and lineage filters that insitu.py applies afterwards
 
-Step 3-4 are done twice: strict (present only, as insitu.py) and relaxed (partial counts as
-present too), to show what the present rule costs. --pool sample states are combined the way
+Step 3-4 are done three times: strict (present only, as insitu.py), relaxed (partial counts as
+present too), and window (the original kairos assess rule: the segment's contig has reads in
+> window_min_prop of its breakpoint windows; from the catalogue BAM, not a remap to the windows). --pool sample states are combined the way
 insitu.py does it (any sample present -> present).
 
 Usage:
@@ -56,9 +57,11 @@ def main(argv=None):
 
     # pass over states: per segment a bitmask of observations where it is present / partial
     obs_ix, pres, part = {}, np.zeros(nseg, np.int64), np.zeros(nseg, np.int64)
+    win = np.zeros(nseg, np.int64)   # original kairos assess: contig_window_pass
+    n_win = 0
     counts, why = {}, {"too few breakpoints": 0, "contig not detected": 0, "a boundary below k": 0}
     cols = ["group", "timepoint", "compartment", "segment_id", "state", "boundaries", "n_breakpoints",
-            "contig_state"]
+            "contig_state", "contig_window_pass"]
     for c in pd.read_csv(os.path.join(d, "states.tsv"), sep="\t", usecols=cols, chunksize=args.chunksize,
                          dtype={"group": str, "timepoint": str, "compartment": str},
                          keep_default_na=False):
@@ -73,6 +76,9 @@ def main(argv=None):
             counts[st] = counts.get(st, 0) + v
         m = (c["state"] == "present").to_numpy()
         np.bitwise_or.at(pres, s[m], np.left_shift(1, o[m]))
+        m = c["contig_window_pass"].astype(str).str.lower().isin({"true", "1"}).to_numpy()
+        n_win += int(m.sum())
+        np.bitwise_or.at(win, s[m], np.left_shift(1, o[m]))
         m = (c["state"] == "partial").to_numpy()
         np.bitwise_or.at(part, s[m], np.left_shift(1, o[m]))
         p = c[m]
@@ -90,6 +96,7 @@ def main(argv=None):
     print(f"\n## 2. states: {total:,} segment x observation rows, {len(obs_ix)} observations (group {group})")
     for k, v in sorted(counts.items(), key=lambda kv: -kv[1]):
         print(f"   {k}: {v:,} ({v / total:.1%})")
+    print(f"   rows whose contig passes the original kairos window rule (contig_window_pass): {n_win:,}")
     print("   partial rows, why not present:")
     for k, v in why.items():
         print(f"     {k}: {v:,}")
@@ -113,7 +120,8 @@ def main(argv=None):
     ev = pd.read_csv(os.path.join(d, "event_segments.tsv"), sep="\t", keep_default_na=False)
     e1, e2 = sid(ev["segment_1"]).to_numpy(), sid(ev["segment_2"]).to_numpy()
 
-    for name, what, mask in (("strict", "present", pres), ("relaxed", "present or partial", pres | part)):
+    for name, what, mask in (("strict", "present", pres), ("relaxed", "present or partial", pres | part),
+                             ("window", "its contig passes the kairos window rule", win)):
         print(f"\n## 3-4. {name}: a segment counts as seen when {what}")
         seen = mask & bits(lambda t, f: f in observed or f in prior)
         print(f"   segments ever {what} in an observed/prior compartment: {int((seen != 0).sum()):,}")
