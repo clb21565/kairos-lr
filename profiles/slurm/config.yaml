@@ -43,3 +43,6 @@ set-resources:
   # align / index_* memory scales with catalogue size inside the rules (assess.smk)
   align:
     runtime: 2880
+  # deep samples (SBR deep: up to 2 x 23 GB gz, ~7x stage 2) make for long BAM scans
+  count_features:
+    runtime: 2880
