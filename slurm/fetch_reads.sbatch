@@ -13,6 +13,8 @@
 #   RUNS_FILE=benchmarks/sbr_deep/runs.tsv sbatch --array=0-5 slurm/fetch_reads.sbatch
 # Large files go as FETCH_SEGMENTS (default 8) parallel byte ranges (see fetch_reads.sh);
 # sbatch passes the environment, so FETCH_SEGMENTS=4 sbatch ... works.
+# FETCH_STAGE=<node-local dir>: download + md5 there, then copy to reads/ and md5 again
+# (separates a bad node/network from bad shared storage), e.g. FETCH_STAGE=/tmp/$USER/kairos_fetch
 # Reads always land in benchmarks/sbr_spikein/reads.
 #SBATCH --job-name=kairos_fetch_reads
 #SBATCH --output=kairos_fetch_reads_%A_%a.out

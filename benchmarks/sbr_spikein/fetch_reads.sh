@@ -11,12 +11,17 @@
 # FETCH_SEGMENTS (default 8) HTTPS byte ranges in parallel, since ENA throttles each
 # connection (0.6-2 MB/s measured 2026-12-12). Segments sit in reads/<file>.segs/ and resume
 # on re-run; the joined file is md5-checked like any other. FETCH_SEGMENTS=1 turns it off.
-# A full-size file that fails its md5 is kept as reads/<file>.bad (the latest one only) so
-# block_md5.sh can show where it is corrupt and repair it in place.
+# A full-size file that fails its md5 is kept as reads/<file>.bad (the latest one only; never
+# deleted by this script) so cmp against the good copy, or block_md5.sh, shows where it was corrupt.
+# FETCH_STAGE=<dir on a local disk>: download, join and md5-check there, then copy into
+# reads/ and check again. Tells a bad network/node (fails on the stage) from bad shared
+# storage (passes on the stage, fails after the copy). Needs ~2x the largest file free.
 set -uo pipefail
 SEGMENTS=${FETCH_SEGMENTS:-8}
 SEG_MIN=${FETCH_SEG_MIN:-536870912}
 STALLS=${FETCH_STALLS:-30}
+STAGE=${FETCH_STAGE:-}
+[ -n "$STAGE" ] && { mkdir -p "$STAGE" || exit 1; echo "  staging on $(hostname):$STAGE ($(df -h --output=avail "$STAGE" | tail -1 | tr -d ' ') free)"; }
 mkdir -p reads
 failed=()
 
@@ -43,6 +48,15 @@ check() {  # md5 file: md5sum, or gzip -t when md5 is "-"
 
 size() { stat -c %s "$1" 2>/dev/null || echo 0; }
 
+deliver() {  # verified-file md5 out: move it into place; re-check when it crossed filesystems
+    local src=$1 md5=$2 out=$3
+    mv -f "$src" "$out" || return 1
+    [ -z "$STAGE" ] && return 0
+    check "$md5" "$out" && { echo "  $out: still passes its md5 after the copy to storage"; return 0; }
+    echo "  $out: passed its md5 on $(hostname):$STAGE but FAILS after the copy to storage: kept as $out.bad" >&2
+    mv -f "$out" "$out.bad"; return 1
+}
+
 get_range() {  # url start end file: append bytes start..end to file, resuming; 0 when complete
     # Keeps trying while bytes arrive; gives up after FETCH_STALLS attempts in a row that
     # got nothing (default 30, with waits up to 2 min: about an hour of ENA refusing us).
@@ -66,8 +80,8 @@ get_range() {  # url start end file: append bytes start..end to file, resuming; 
     done
 }
 
-fetch_segmented() {  # path md5 bytes out: parallel byte ranges over HTTPS, then join + check
-    local path=$1 md5=$2 bytes=$3 out=$4 dir=$4.segs n=$SEGMENTS seg i a b pids=() bad=0 t0=$SECONDS
+fetch_segmented() {  # path md5 bytes out stage: parallel byte ranges over HTTPS, join + check
+    local path=$1 md5=$2 bytes=$3 out=$4 st=$5 dir=$5.segs n=$SEGMENTS seg i a b pids=() bad=0 t0=$SECONDS
     local url=https://$path
     mkdir -p "$dir"
     seg=$(( (bytes + n - 1) / n ))
@@ -86,17 +100,20 @@ fetch_segmented() {  # path md5 bytes out: parallel byte ranges over HTTPS, then
     if [ "$bad" -gt 0 ]; then
         echo "  $bad of $n segments stalled; $(( $(du -sb "$dir" | cut -f1) / 1048576 )) of $(( bytes / 1048576 )) MB kept in $dir" >&2; return 1
     fi
-    cat "$dir"/[0-9][0-9][0-9] > "$out.part"
-    if [ "$(size "$out.part")" -eq "$bytes" ] && check "$md5" "$out.part"; then
-        mv -f "$out.part" "$out"; rm -rf "$dir"
-        echo "  ok $out ($(( bytes / 1048576 / (SECONDS - t0 + 1) )) MB/s)"; return 0
+    cat "$dir"/[0-9][0-9][0-9] > "$st.part"
+    if [ "$(size "$st.part")" -eq "$bytes" ] && check "$md5" "$st.part"; then
+        rm -rf "$dir"
+        echo "  md5 ok on $(hostname)${STAGE:+:$STAGE} ($(( bytes / 1048576 / (SECONDS - t0 + 1) )) MB/s)"
+        deliver "$st.part" "$md5" "$out" && { echo "  ok $out"; return 0; }
+        return 2
     fi
-    echo "  $out: joined segments fail the ${md5:0:8}.. check on $(hostname): kept as $out.bad, falling back" >&2
-    mv -f "$out.part" "$out.bad"; rm -rf "$dir"; return 2
+    echo "  $out: joined segments fail the ${md5:0:8}.. check on $(hostname)${STAGE:+:$STAGE}: kept as $st.bad, falling back" >&2
+    mv -f "$st.part" "$st.bad"; rm -rf "$dir"; return 2
 }
 
 fetch() {  # path md5 bytes out
-    local path=$1 md5=$2 bytes=$3 out=$4 part=$4.part proto got lock rc
+    local path=$1 md5=$2 bytes=$3 out=$4 proto got lock rc st part
+    st=${STAGE:+$STAGE/$(basename "$4")}; st=${st:-$4}; part=$st.part
     exec {lock}> "$out.lock"
     if ! flock -n "$lock"; then
         echo "  $out is being downloaded by another job right now: skipping it here" >&2
@@ -110,7 +127,7 @@ fetch() {  # path md5 bytes out
         mv -f "$out" "$part"
     fi
     if [ "$SEGMENTS" -gt 1 ] && [ "$bytes" != - ] && [ "$md5" != - ] && [ "$bytes" -gt "$SEG_MIN" ]; then
-        fetch_segmented "$path" "$md5" "$bytes" "$out"; rc=$?
+        fetch_segmented "$path" "$md5" "$bytes" "$out" "$st"; rc=$?
         exec {lock}>&-
         [ "$rc" -eq 0 ] && return 0
         [ "$rc" -eq 1 ] && return 1   # network trouble: the segments resume on the next run
@@ -131,12 +148,12 @@ fetch() {  # path md5 bytes out
         if [ "$rc" -ne 0 ]; then
             echo "  $proto download failed (curl exit $rc), $got bytes so far, keeping them to resume" >&2
         elif check "$md5" "$part"; then
-            mv -f "$part" "$out"; echo "  ok $out"; exec {lock}>&-; return 0
+            if deliver "$part" "$md5" "$out"; then echo "  ok $out"; exec {lock}>&-; return 0; fi
         elif [ "$bytes" != - ] && [ "$got" -lt "$bytes" ]; then
             echo "  $out: curl finished but only $got of $bytes bytes arrived: resuming" >&2
         else
-            echo "  $out: $got bytes (ENA: $bytes) but fails the ${md5:0:8}.. check on $(hostname), so the data is corrupt: kept as $out.bad, starting over" >&2
-            mv -f "$part" "$out.bad"
+            echo "  $out: $got bytes (ENA: $bytes) but fails the ${md5:0:8}.. check on $(hostname)${STAGE:+:$STAGE}, so the data is corrupt: kept as $st.bad, starting over" >&2
+            mv -f "$part" "$st.bad"
         fi
     done
     exec {lock}>&-; return 1
