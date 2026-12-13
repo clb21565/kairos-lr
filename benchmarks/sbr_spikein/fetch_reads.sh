@@ -11,6 +11,8 @@
 # FETCH_SEGMENTS (default 8) HTTPS byte ranges in parallel, since ENA throttles each
 # connection (0.6-2 MB/s measured 2026-12-12). Segments sit in reads/<file>.segs/ and resume
 # on re-run; the joined file is md5-checked like any other. FETCH_SEGMENTS=1 turns it off.
+# A full-size file that fails its md5 is kept as reads/<file>.bad (the latest one only) so
+# block_md5.sh can show where it is corrupt and repair it in place.
 set -uo pipefail
 SEGMENTS=${FETCH_SEGMENTS:-8}
 SEG_MIN=${FETCH_SEG_MIN:-536870912}
@@ -89,8 +91,8 @@ fetch_segmented() {  # path md5 bytes out: parallel byte ranges over HTTPS, then
         mv -f "$out.part" "$out"; rm -rf "$dir"
         echo "  ok $out ($(( bytes / 1048576 / (SECONDS - t0 + 1) )) MB/s)"; return 0
     fi
-    echo "  $out: joined segments fail the ${md5:0:8}.. check: deleting them, falling back" >&2
-    rm -rf "$dir" "$out.part"; return 2
+    echo "  $out: joined segments fail the ${md5:0:8}.. check on $(hostname): kept as $out.bad, falling back" >&2
+    mv -f "$out.part" "$out.bad"; rm -rf "$dir"; return 2
 }
 
 fetch() {  # path md5 bytes out
@@ -133,8 +135,8 @@ fetch() {  # path md5 bytes out
         elif [ "$bytes" != - ] && [ "$got" -lt "$bytes" ]; then
             echo "  $out: curl finished but only $got of $bytes bytes arrived: resuming" >&2
         else
-            echo "  $out: $got bytes (ENA: $bytes) but fails the ${md5:0:8}.. check, so the data is corrupt: deleting, starting over" >&2
-            rm -f "$part"
+            echo "  $out: $got bytes (ENA: $bytes) but fails the ${md5:0:8}.. check on $(hostname), so the data is corrupt: kept as $out.bad, starting over" >&2
+            mv -f "$part" "$out.bad"
         fi
     done
     exec {lock}>&-; return 1
