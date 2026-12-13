@@ -35,6 +35,9 @@ def aligner_index(wc):
 # a fixed allowance for samtools sort (SORT_THREADS x SORT_MEM).
 # Real 4.4 Gbp catalogue (2026-11-02): strobealign index 6.2 B/bp; strobealign and
 # minimap2 align jobs peaked at their 9 and 16 B/bp requests, so align has more headroom.
+# SBR deep (2026-12-13, 1.17 GB catalogue, 6-23 GB gz read files): strobealign align jobs
+# peaked at 21.4-21.6 GiB against a 12 B/bp request (21.7 GiB); one was OOM-killed at 21.6 GiB.
+# Short-read align now requests 20 B/bp (~31 GB here, 2x on the retry).
 SORT_THREADS = 4
 SORT_MEM_MB = int(config["sort_mem_mb"])   # per sort thread
 
@@ -53,7 +56,7 @@ def align_mem(wc, input, attempt):
     elif ASSESS["short_aligner"] == "bwa-mem2":
         bpb = 12
     else:
-        bpb = 12
+        bpb = 20                         # strobealign: see SBR deep note above
     return _mem(bpb, SORT_THREADS * SORT_MEM_MB + 4000)(wc, input, attempt)
 
 
