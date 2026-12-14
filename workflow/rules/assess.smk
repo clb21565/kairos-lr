@@ -40,6 +40,12 @@ def aligner_index(wc):
 # Short-read align now requests 20 B/bp (~31 GB here, 2x on the retry).
 SORT_THREADS = 4
 SORT_MEM_MB = int(config["sort_mem_mb"])   # per sort thread
+# Where samtools sort writes its temp files (about the size of the final BAM). Default: next
+# to the BAM. SBR deep 2026-12-14: with temp files on CephFS, sort stopped reading after 33
+# temp files (42 min) while strobealign kept mapping and buffered its SAM output in RAM at
+# ~80 MB/s until OOM-killed, at 31 and 63 GB alike. Point this at node-local disk on clusters
+# with network storage; shell variables such as $TMPDIR are expanded on the node.
+SORT_TMPDIR = config.get("align_tmpdir") or ""
 
 def _cat_mb(input):
     import os
@@ -109,7 +115,8 @@ rule align:
         bai=f"{ASM}/{{sample}}/{{sample}}.bam.bai"
     params:
         cmd=lambda wc, input, threads: align_command(wc, input, threads),
-        sort_threads=lambda wc, threads: min(threads, SORT_THREADS)
+        sort_threads=lambda wc, threads: min(threads, SORT_THREADS),
+        tmpbase=lambda wc: SORT_TMPDIR or f"{ASM}/{wc.sample}"
     threads: THREADS
     resources:
         mem_mb=align_mem
@@ -117,7 +124,10 @@ rule align:
         "../envs/align.yaml"
     shell:
         """
-        {params.cmd} | samtools sort -@ {params.sort_threads} -m {SORT_MEM_MB}M -T {output.bam}.tmp -o {output.bam} -
+        mkdir -p {params.tmpbase}
+        T=$(mktemp -d {params.tmpbase}/{wildcards.sample}.sort.XXXXXX)
+        trap 'rm -rf "$T"' EXIT
+        {params.cmd} | samtools sort -@ {params.sort_threads} -m {SORT_MEM_MB}M -T "$T/part" -o {output.bam} -
         samtools index {output.bam}
         """
 
