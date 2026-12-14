@@ -54,6 +54,7 @@ rule insitu:
         observed=",".join(CALL["observed_compartments"]),
         prior=",".join(CALL["prior_compartments"]),
         unrefined=CALL.get("unrefined", "exclude"),
+        seen=CALL.get("seen", "present"),
         taxonomy=lambda wc, input: f"--contig-taxonomy {input.taxonomy[0]}" if input.taxonomy else ""
     conda:
         "../envs/python.yaml"
@@ -67,5 +68,6 @@ rule insitu:
         " {params.taxonomy}"
         " --lineage-filter {CALL[lineage_filter]}"
         " --unrefined {params.unrefined}"
+        " --seen {params.seen}"
         " --out {output.events}"
         " --excluded {output.excluded}"

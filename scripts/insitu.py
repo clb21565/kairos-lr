@@ -44,6 +44,14 @@ one library is deep enough to rule the segment out. `samples_present` counts the
 libraries that call the recipient present at t. With pooled states there is one row per cell
 and nothing changes.
 
+--seen changes what counts as present, everywhere above (recipient new, donor first, tier,
+persistence), for comparison with looser rules (tools/call_funnel.py reports the same three):
+  present  (default) detect_state's strict call, as described above
+  partial  partial counts as present too (some junction reads)
+  window   the original kairos assess rule: the segment's contig passes the breakpoint-window
+           test (contig_window_pass); rows that are present but fail it count as partial
+The state column of the output then follows that rule.
+
 Timepoints are ordered numerically if they are all numbers, else as dates if they all parse,
 else as text. Observed and prior compartments come from --observed / --prior (default: all).
 """
@@ -73,6 +81,8 @@ def parse_args(argv=None):
                         help="which events to keep by lineage relation (needs --contig-taxonomy)")
     parser.add_argument("--unrefined", choices=["exclude", "keep"], default="exclude",
                         help="events whose segment ends were not placed by alignment (refined False)")
+    parser.add_argument("--seen", choices=["present", "partial", "window"], default="present",
+                        help="what counts as present (see the module docstring)")
     parser.add_argument("--out", required=True, help="insitu_events.tsv")
     parser.add_argument("--excluded", default="",
                         help="events removed by the unrefined or lineage filter, with the reason")
@@ -94,7 +104,18 @@ def combine_samples(st):
     return best.drop(columns=["_rank", "_n"])
 
 
-def read_states(path, chunksize=2_000_000):
+def apply_seen(c, seen):
+    """Rewrite the state column for --seen partial / window (see the module docstring)."""
+    if seen == "partial":
+        c.loc[c["state"] == "partial", "state"] = "present"
+    elif seen == "window":
+        w = c["contig_window_pass"].astype(str).str.lower().isin({"true", "1"})
+        c.loc[(c["state"] == "present") & ~w, "state"] = "partial"
+        c.loc[w, "state"] = "present"
+    return c
+
+
+def read_states(path, chunksize=2_000_000, seen="present"):
     """states.tsv -> (state rows of segments present in at least one row, every observation).
 
     Every lookup in call_group is on a segment that is present somewhere (a recipient must turn
@@ -105,13 +126,19 @@ def read_states(path, chunksize=2_000_000):
     opts = dict(sep="\t", dtype=dtype, keep_default_na=False, na_values=[""])
     obs_key = ["group", "timepoint", "compartment"]
     present, obs = set(), []
-    for c in pd.read_csv(path, usecols=obs_key + ["segment_id", "state"], chunksize=chunksize, **opts):
+    cols = obs_key + ["segment_id", "state"] + (["contig_window_pass"] if seen == "window" else [])
+    if seen == "window":
+        header = pd.read_csv(path, sep="\t", nrows=0).columns
+        if "contig_window_pass" not in header:
+            sys.exit("--seen window: states.tsv has no contig_window_pass column (rerun detect_state)")
+    for c in pd.read_csv(path, usecols=cols, chunksize=chunksize, **opts):
+        c = apply_seen(c, seen)
         present.update(c.loc[c["state"] == "present", "segment_id"])
         obs.append(c[obs_key].drop_duplicates())
     obs = pd.concat(obs).drop_duplicates()
     obs[["group", "compartment"]] = obs[["group", "compartment"]].fillna("")
     obs = obs.drop_duplicates().reset_index(drop=True)
-    st = pd.concat([c[c["segment_id"].isin(present)]
+    st = pd.concat([apply_seen(c[c["segment_id"].isin(present)].copy(), seen)
                     for c in pd.read_csv(path, chunksize=chunksize, **opts)], ignore_index=True)
     st[["group", "compartment"]] = st[["group", "compartment"]].fillna("")
     return combine_samples(st), obs
@@ -279,7 +306,10 @@ def call_group(g, st, ev, observed, prior, seg_contig, obs=None):
 
 def main(argv=None):
     args = parse_args(argv)
-    st, obs = read_states(args.states)
+    st, obs = read_states(args.states, seen=args.seen)
+    if args.seen != "present":
+        print(f"--seen {args.seen}: present means {'present or partial' if args.seen == 'partial' else 'contig passes the kairos window rule'}",
+              file=sys.stderr)
     seg = pd.read_csv(args.segments, sep="\t", keep_default_na=False)
     seg_contig = dict(zip(seg["segment_id"], seg["contig"]))
     ev = pd.read_csv(args.event_segments, sep="\t", keep_default_na=False)

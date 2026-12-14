@@ -135,6 +135,9 @@ call:
                             # False) have breakpoints at ORF ends, usually inside shared sequence, so
                             # junction reads there prove nothing. exclude: report them only in
                             # insitu_excluded.tsv (reason unrefined); keep: call them like the rest
+  seen: present             # what counts as present: present (strict, default); partial (partial
+                            # counts too); window (original kairos breakpoint-window rule). For
+                            # comparison runs; tools/call_funnel.py reports all three.
 
 
 # ── Functional annotation thresholds ────────────────────────────────────────
