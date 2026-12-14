@@ -45,6 +45,12 @@ SORT_MEM_MB = int(config["sort_mem_mb"])   # per sort thread
 # temp files (42 min) while strobealign kept mapping and buffered its SAM output in RAM at
 # ~80 MB/s until OOM-killed, at 31 and 63 GB alike. Point this at node-local disk on clusters
 # with network storage; shell variables such as $TMPDIR are expanded on the node.
+# SBR deep rerun 2026-12-14: with temp files on node-local /tmp the same sample was killed
+# again. In the first run samtools' own memory jumped (4.7 -> 7.9 GiB) at the moment it
+# stopped writing temp files, so the pause is inside samtools sort, whatever the disk.
+# strobealign has no backpressure (it buffers output it cannot write), so the aligner now
+# writes a fast-compressed unsorted BAM (samtools view never pauses) and sorting runs after
+# it. Peak disk in the temp dir: about 2x the final BAM.
 SORT_TMPDIR = config.get("align_tmpdir") or ""
 
 def _cat_mb(input):
@@ -127,7 +133,9 @@ rule align:
         mkdir -p {params.tmpbase}
         T=$(mktemp -d {params.tmpbase}/{wildcards.sample}.sort.XXXXXX)
         trap 'rm -rf "$T"' EXIT
-        {params.cmd} | samtools sort -@ {params.sort_threads} -m {SORT_MEM_MB}M -T "$T/part" -o {output.bam} -
+        {params.cmd} | samtools view -1 -@ {params.sort_threads} -o "$T/unsorted.bam" -
+        samtools sort -@ {params.sort_threads} -m {SORT_MEM_MB}M -T "$T/part" -o {output.bam} "$T/unsorted.bam"
+        rm -f "$T/unsorted.bam"
         samtools index {output.bam}
         """
 
