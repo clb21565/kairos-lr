@@ -1,0 +1,10 @@
+# Layer on top of benchmarks/sbr_deep/config.yaml: segments that touch a contig end (one
+# breakpoint) may be called present when that breakpoint has >= k junction reads and the contig is
+# detected. The paper's mphA (146_TBBIJ6883B_HS ORF 18, 23176-23787 of 23788 bp, partial=01)
+# runs off its contig's end, so with min_boundaries 2 that side can never be present.
+# Reuses the assess outputs; only detect_state and insitu run again, into their own call_dir:
+#   EXTRA_CONFIG="benchmarks/sbr_deep/config.yaml benchmarks/sbr_deep/config_edge.yaml" \
+#     sbatch slurm/kairos_driver.sbatch call
+call_dir: results/call_deep_edge
+call:
+  min_boundaries: 1
