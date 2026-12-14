@@ -14,3 +14,7 @@ call:
   prior_compartments: []        # seen before: ML 03-20 and the influent of 03-31 / 04-03
   lineage_filter: discordant
   use_taxonomy: true
+
+# samtools sort temp files on node-local disk (BioCloud: /tmp = local LVM, ~260 GB free per
+# node); on CephFS the sort stalled and strobealign was OOM-killed (SRR26192775, 2026-12-14)
+align_tmpdir: /tmp/kairos
