@@ -107,6 +107,7 @@ Edit `config/config.yaml`. The essentials:
 | `call.min_boundaries`, `call.contig_min_breadth`, `call.contig_breadth_ratio` | present needs this many boundaries (2 = internal regions) and the host contig's own sequence covered |
 | `call.lineage_filter` | `discordant` (default), `not_same` or `none`: which events to keep by recipient/donor lineage |
 | `call.unrefined` | `exclude` (default) or `keep`: events whose segment ends were not placed by alignment |
+| `call.seen` | what counts as present in the in situ rules: `present` (strict, default), `partial` (partial counts too) or `window` (original kairos breakpoint-window rule); for comparison runs |
 
 Every key is documented in the file and validated against `workflow/schemas/`.
 
