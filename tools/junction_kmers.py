@@ -140,6 +140,9 @@ def cmd_report(a):
         d["sample"] = name
         raw.append(d)
     raw = pd.concat(raw)
+    missing = sorted(set(samples["sample"]) - set(raw["sample"]))
+    if missing:
+        sys.exit(f"junction_kmers: no counts file for samples {missing}")
     cat = raw[raw["sample"] == "catalogue"]
     raw = raw[raw["sample"] != "catalogue"].merge(samples[["sample", "timepoint"] + ([comp_col] if comp_col else [])],
                                                   on="sample", how="left")
@@ -154,7 +157,7 @@ def cmd_report(a):
 
     pat = pd.read_csv(a.patterns, sep="\t", dtype=str)
     segs = sorted(pat["segment_id"].unique())
-    st = pd.read_csv(a.states, sep="\t", dtype={"segment_id": str, "timepoint": str})
+    st = pd.read_csv(a.states, sep="\t", dtype={"segment_id": str, "timepoint": str, "compartment": str})
     st = st[st["segment_id"].isin(segs)]
     if comp_col and comp_col not in st.columns and "fraction" in st.columns:
         st = st.rename(columns={"fraction": comp_col})
