@@ -7,10 +7,46 @@
 #   THREADS, CATALOGUE, CAT, DET
 # ─────────────────────────────────────────────────────────────────────────────
 
+# ── Optional: dereplicate the catalogue first (original kairos derep-detect) ───
+# mmseqs easy-cluster of whole contigs; the representatives become the catalogue. Defaults are
+# the original kairos settings (modules/mmseqs_contigs: --min-seq-id 0.99 -c 0.6 --cov-mode 1:
+# a contig joins a longer one it matches at >= 99% over >= 60% of its own length). Contigs that
+# differ by an internal insert of >= 100 bp do not merge (mmseqs does not align across the gap),
+# so carrier and empty versions of a site stay apart; contig-end inserts can merge.
+# clusters.tsv (representative, member) maps every input contig to the contig it became.
+DEREP = config.get("derep", {}) or {}
+
+rule derep_catalogue:
+    input:
+        CATALOGUE
+    output:
+        fa=f"{DET}.derep/rep_seq.fasta",
+        clusters=f"{DET}.derep/clusters.tsv"
+    params:
+        prefix=f"{DET}.derep/derep",
+        tmp=f"{DET}.derep/tmp",
+        method=DEREP.get("method", "easy-cluster"),
+        min_seq_id=DEREP.get("min_seq_id", 0.99),
+        coverage=DEREP.get("coverage", 0.6),
+        cov_mode=DEREP.get("cov_mode", 1),
+        mem=f"--split-memory-limit {config['mmseqs_split_memory']}" if config.get("mmseqs_split_memory") else ""
+    threads: THREADS
+    conda:
+        "../envs/mmseqs.yaml"
+    shell:
+        """
+        mmseqs {params.method} {input} {params.prefix} {params.tmp} --min-seq-id {params.min_seq_id} \
+            -c {params.coverage} --cov-mode {params.cov_mode} --threads {threads} {params.mem}
+        mv {params.prefix}_rep_seq.fasta {output.fa}
+        mv {params.prefix}_cluster.tsv {output.clusters}
+        rm -rf {params.tmp} {params.prefix}_all_seqs.fasta
+        """
+
+
 # ── Copy the catalogue into results/ so split/ORF names follow catalogue_name ──
 rule stage_catalogue:
     input:
-        CATALOGUE
+        f"{DET}.derep/rep_seq.fasta" if DEREP.get("enabled") else CATALOGUE
     output:
         f"{DET}.fa"
     conda:

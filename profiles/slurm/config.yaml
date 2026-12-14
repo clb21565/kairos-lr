@@ -16,6 +16,7 @@ default-resources:
 
 set-threads:
   cluster_orfs: 32
+  derep_catalogue: 32
   taxonomy_contigs: 64
   taxonomy_regions: 32
   diamond_annotate: 32
@@ -24,6 +25,8 @@ set-threads:
 
 set-resources:
   cluster_orfs:
+    mem_mb: 128000
+  derep_catalogue:
     mem_mb: 128000
   taxonomy_contigs:
     mem_mb: 650000     # GTDB mmseqs taxonomy; 350G was too small

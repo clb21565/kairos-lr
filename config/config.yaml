@@ -59,6 +59,16 @@ minlen: 1000       # minimum ORF/region length considered
 cluster_method: easy-cluster   # or easy-linclust (much less memory; near-identical clusters at 99% identity)
 mmseqs_split_memory: ""   # e.g. 2G; passed as --split-memory-limit when set (small machines)
 
+# Optional whole-contig dereplication before detect (original kairos derep-detect settings).
+# Representatives become the catalogue; results/detect/<catalogue_name>.derep/clusters.tsv maps
+# every input contig to its representative. Use a new catalogue_name when switching it on.
+derep:
+  enabled: false
+  method: easy-cluster      # or easy-linclust
+  min_seq_id: 0.99
+  coverage: 0.6             # -c
+  cov_mode: 1               # 1: coverage of the shorter (member) contig, as original kairos
+
 
 # ── HGT region detection ─────────────────────────────────────────────────────
 # min_contig_orfs: contigs with fewer ORFs are not used by derep-detect

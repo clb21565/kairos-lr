@@ -46,6 +46,11 @@ contig:  [ own flank ][======= shared segment =======][ own flank ]
 An internal region has two breakpoints. A region that reaches a contig end has one breakpoint
 (or none).
 
+## `results/detect/<name>.derep/` (only with `derep.enabled`)
+
+- `rep_seq.fasta`: the dereplicated catalogue (cluster representatives), staged as `<name>.fa`.
+- `clusters.tsv`: representative, member: every input contig and the contig it became.
+
 ## `results/detect/<name>.features/`
 
 ### `events.tsv`: one row per region pair

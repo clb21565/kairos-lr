@@ -44,6 +44,8 @@ def parse_args(argv=None):
     p.add_argument("--call-dir", required=True)
     p.add_argument("--insitu", action="append", default=[],
                    help="label=insitu_events TSV; its insitu_excluded twin is read too if present")
+    p.add_argument("--clusters", default="",
+                   help="derep clusters.tsv (representative, member): pairs are looked up by representative")
     p.add_argument("--flag", default="", help="0/1 column of --pairs to report as a subset")
     p.add_argument("--out", required=True)
     return p.parse_args(argv)
@@ -57,6 +59,16 @@ def excluded_path(path):
 def main(argv=None):
     a = parse_args(argv)
     pairs = pd.read_csv(a.pairs, sep="\t", dtype=str, keep_default_na=False)
+    if a.clusters:
+        cl = pd.read_csv(a.clusters, sep="\t", header=None, dtype=str, names=["rep", "member"])
+        to_rep = dict(zip(cl["member"], cl["rep"]))
+        pairs["orig1"], pairs["orig2"] = pairs["contig1"], pairs["contig2"]
+        pairs["contig1"] = pairs["contig1"].map(lambda c: to_rep.get(c, c))
+        pairs["contig2"] = pairs["contig2"].map(lambda c: to_rep.get(c, c))
+        pairs["merged"] = (pairs["contig1"] == pairs["contig2"]).astype(int).astype(str)
+        print(f"--clusters: {int((pairs['orig1'] != pairs['contig1']).sum() + (pairs['orig2'] != pairs['contig2']).sum()):,} "
+              f"pair contigs renamed to their representative; {int((pairs['merged'] == '1').sum()):,} pairs "
+              f"merged into one contig (no longer a pair)", file=sys.stderr)
     contigs = set(pairs["contig1"]) | set(pairs["contig2"])
 
     clen = {}
