@@ -71,6 +71,7 @@ def panel_bars(df, x0, y0, w, hi, col="frac_windows_no_unique_anchor"):
 def panel_depth(df, x0, y0, w, hi, q):
     """Dumbbell per contig: mean depth with every read, against depth at MAPQ >= q."""
     hi_v = max(df["meandepth_q0"].max(), df[f"meandepth_q{q}"].max(), 1)
+    hi_v = 1.0 if pd.isna(hi_v) else float(hi_v)
     out = [text(x0, y0 - 26, "B", 13, INK, weight=700),
            text(x0 + 16, y0 - 26, "What the pipeline is allowed to count", 13, INK, weight=600),
            text(x0 + 16, y0 - 10, f"mean depth, MAPQ ≥ {q} vs every read", 11.5, INK2)]
@@ -84,6 +85,10 @@ def panel_depth(df, x0, y0, w, hi, q):
         out.append(text(x, y0 + len(df) * ROW + 15, f"{t:,.0f}", 11, INK2, "middle"))
     for i, r in enumerate(df.itertuples()):
         y = y0 + i * ROW + ROW / 2
+        if pd.isna(r.meandepth_q0) or pd.isna(getattr(r, f"meandepth_q{q}")):
+            # no depth for this contig (dereplication merged it away): say so, draw nothing
+            out.append(text(x0 + 4, y + 4, "not in the catalogue after dereplication", 10, INK2))
+            continue
         a = x0 + (r.meandepth_q0 / hi_v) * w
         b = x0 + (getattr(r, f"meandepth_q{q}") / hi_v) * w
         out.append(f'<line x1="{a:.1f}" y1="{y:.1f}" x2="{b:.1f}" y2="{y:.1f}" '
@@ -151,7 +156,7 @@ def main(argv=None):
     s.append(text(44, 56, sub, 12, INK2))
     s += panel_bars(df, left, top, bw, a.highlight)
     if dep is not None:
-        s += panel_depth(dep.fillna(0), left + bw + gap + 30, top, bw, a.highlight, a.mapq)
+        s += panel_depth(dep, left + bw + gap + 30, top, bw, a.highlight, a.mapq)
     items = [(a.highlight_label, ACCENT), (a.label_others, MUTED)]
     if dep is not None:
         items.append(("every read (MAPQ 0)", ACCENT_LIGHT))

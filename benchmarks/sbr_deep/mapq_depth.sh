@@ -26,6 +26,9 @@ SAMPLES=${SAMPLES:-benchmarks/sbr_deep/samples.tsv}
 CONTIGS=${CONTIGS:-benchmarks/sbr_deep/brown2024/mpha_contigs.txt}
 ASM=${ASM:-results/assess}
 OUT=${OUT:-results/call_deep_derep/mpha_mapq_depth.tsv}
+# derep renames a merged contig to its cluster representative; used only if it is there
+CLUSTERS=${CLUSTERS:-results/detect/sbr_derep.derep/clusters.tsv}
+[ -s "$CLUSTERS" ] || CLUSTERS=""
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/mapq_depth.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
 # python with pandas, and samtools: usually in two different .snakemake/conda envs
 PY=${PY:-$(for e in .snakemake/conda/*/; do [ -x "$e/bin/python" ] && "$e/bin/python" -c 'import pandas' 2>/dev/null \
@@ -39,7 +42,51 @@ SAMTOOLS=${SAMTOOLS:-$(for e in .snakemake/conda/*/; do [ -x "$e/bin/samtools" ]
 [ -n "$SAMTOOLS" ] || { echo "no samtools: build workflow/envs/align.yaml or set SAMTOOLS=" >&2; exit 1; }
 echo "samtools: $SAMTOOLS" >&2; echo "python:   $PY" >&2
 mkdir -p "$(dirname "$OUT")"
-REGIONS=$(tr '\n' ' ' < "$CONTIGS")
+
+# Which of the wanted contigs are actually in the BAM? Dereplication renames a merged contig to
+# its cluster representative, so look the missing ones up in clusters.tsv (representative, member)
+# before giving up on them. Regions must also be passed in header order: samtools view writes them
+# in the order given, and samtools coverage then refuses the result as unsorted.
+FIRST_BAM=$(while IFS=$'\t' read -r s _; do [ -s "$ASM/$s/$s.bam" ] && { echo "$ASM/$s/$s.bam"; break; }; \
+            done < <(tail -n +2 "$SAMPLES"))
+[ -n "$FIRST_BAM" ] || { echo "no BAM under $ASM for any sample in $SAMPLES" >&2; exit 1; }
+"$SAMTOOLS" view -H "$FIRST_BAM" | awk -F'\t' '$1=="@SQ"{for(i=2;i<=NF;i++) if($i ~ /^SN:/) print substr($i,4)}' \
+    > "$TMP/header.txt"
+$PY - "$CONTIGS" "$TMP/header.txt" "${CLUSTERS:-}" "$TMP/regions.txt" "$TMP/renamed.tsv" <<'PYEOF'
+import sys
+want = [x.strip() for x in open(sys.argv[1]) if x.strip()]
+header = [x.strip() for x in open(sys.argv[2]) if x.strip()]
+hset, order = set(header), {c: i for i, c in enumerate(header)}
+rep = {}
+if len(sys.argv) > 3 and sys.argv[3]:
+    try:
+        for line in open(sys.argv[3]):
+            r, m = line.rstrip("\n").split("\t")[:2]
+            rep[m] = r
+    except OSError as e:
+        print(f"--clusters: {e}", file=sys.stderr)
+keep, renamed, lost = [], [], []
+for c in want:
+    if c in hset:
+        keep.append(c)
+    elif rep.get(c) in hset:
+        keep.append(rep[c])
+        renamed.append((c, rep[c]))
+    else:
+        lost.append(c)
+keep = sorted(set(keep), key=order.__getitem__)     # header order, or coverage calls it unsorted
+open(sys.argv[4], "w").write("\n".join(keep) + "\n")
+open(sys.argv[5], "w").write("".join(f"{a}\t{b}\n" for a, b in renamed))
+print(f"{len(keep)} of {len(want)} contigs are in the BAM", file=sys.stderr)
+for a, b in renamed:
+    print(f"  {a} -> its representative {b}", file=sys.stderr)
+if lost:
+    print(f"  not in the BAM and not in any cluster: {', '.join(lost)}", file=sys.stderr)
+    print("  (if these were merged by derep, pass CLUSTERS=results/detect/<name>.derep/clusters.tsv)",
+          file=sys.stderr)
+PYEOF
+REGIONS=$(tr '\n' ' ' < "$TMP/regions.txt")
+CONTIGS="$TMP/regions.txt"
 
 printf 'sample\tcontig\tnumreads_q0\tmeandepth_q0\tbreadth_q0\tnumreads_q%s\tmeandepth_q%s\tbreadth_q%s\n' \
     "$Q" "$Q" "$Q" > "$TMP/all.tsv"
@@ -47,8 +94,10 @@ while IFS=$'\t' read -r s _; do
   bam="$ASM/$s/$s.bam"
   [ -s "$bam" ] || { echo "missing $bam, skipping" >&2; continue; }
   [ -s "$bam.bai" ] || [ -s "${bam%.bam}.bai" ] || "$SAMTOOLS" index -@ 4 "$bam"
-  # pull the 28 contigs out once (index seeks), then measure the small BAM twice
-  "$SAMTOOLS" view -@ 4 -b -o "$TMP/sub.bam" "$bam" $REGIONS
+  # pull the contigs out once (index seeks), then measure the small BAM twice. The subset comes
+  # out in the order the regions were given, so sort it: samtools coverage pileups need sorted.
+  "$SAMTOOLS" view -@ 4 -b -o "$TMP/unsorted.bam" "$bam" $REGIONS
+  "$SAMTOOLS" sort -@ 4 -T "$TMP/part" -o "$TMP/sub.bam" "$TMP/unsorted.bam"
   "$SAMTOOLS" index "$TMP/sub.bam"
   for q in 0 "$Q"; do
     "$SAMTOOLS" coverage -q "$q" -Q 0 "$TMP/sub.bam" > "$TMP/cov.$q.tsv"
