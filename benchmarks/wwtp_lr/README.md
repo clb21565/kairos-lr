@@ -64,10 +64,30 @@ old table describes different regions; it is also only a few thousand sequences.
 
 ## Before running
 
-- Fill in the read paths in `samples.tsv` (AAI9 influent, AAAS11 sludge).
-- Fill in `catalogue` and `contig_taxonomy` in `config.yaml`.
+```bash
+bash benchmarks/wwtp_lr/build_catalogue.sh
+```
+
+That concatenates the two myloasm assemblies into `results/catalogues/aalborg_w.fa` (contigs
+below `MINLEN`, default 2000 bp, dropped) and the two `*_contigs.tsv` into
+`aalborg_w.contig_taxonomy.tsv`. Contig names are already sample-prefixed
+(`AAAS11_u7146749ctg`), so names stay unique and the earlier run's taxonomy joins straight on.
+It refuses to finish if any name repeats.
+
+`tools/subset_taxonomy.py` then works out which column holds the contig and which the lineage,
+writes double rank prefixes (`d__Bacteria`) as single (`d_Bacteria`), and converts to the
+nine-column mmseqs layout the pipeline reads. Both tables' header rows and any contig `MINLEN`
+dropped fall out by themselves, because the join is on contig names. Check the match rate it
+prints.
 - Both samples share one `group`, so the two compartments are compared with each other.
-- Sequence the influent as deeply as the budget allows relative to the sludge. The claim rests
-  entirely on influent absence being real, so that is where the power has to be.
+Paths, already set: reads `/projects/MA/HGT/data/{AAI9,AAAS11}.fastq.gz`, assemblies
+`/projects/MA/HGT/wastewater_myloasm/<sample>/results/`.
+
+One thing the data already decides for us: AAAS11 is 108 GB of reads and AAI9 is 48 GB, so
+the sludge is sequenced about twice as deeply as the influent. The claim rests entirely on
+influent absence being real, and this asymmetry runs against it -- an organism rare in the
+influent is likelier to be missed there for want of reads. `prev_lam` is the column that
+shows whether a given absence was detectable, and the reverse control is what shows whether
+the asymmetry is driving the result.
 - `assess.long_read_presets.ont` is `lr:hq` here (R10.4 / Q20+); use `map-ont` for older
   chemistry.

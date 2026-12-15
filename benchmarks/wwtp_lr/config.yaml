@@ -25,13 +25,16 @@
 #
 #   EXTRA_CONFIG=benchmarks/wwtp_lr/config.yaml sbatch slurm/kairos_driver.sbatch detect assess call
 #
-# Fill in the read paths in benchmarks/wwtp_lr/samples.tsv (AAI9 influent, AAAS11 sludge,
-# both in one group so the compartments are compared with each other), and the two FILL_IN paths
-# below: the catalogue, and the contig taxonomy from the earlier long-read run.
-catalogue: FILL_IN/wwtp_lr_catalogue.fa
-catalogue_name: wwtp_lr
+# Build the catalogue first:  bash benchmarks/wwtp_lr/build_catalogue.sh
+# Contig names are already sample-prefixed (AAAS11_u7146749ctg), so the two assemblies
+# concatenate into a catalogue with unique names and the earlier run's taxonomy joins onto
+# it directly. build_catalogue.sh also concatenates the two per-sample *_contigs.tsv into the
+# table contig_taxonomy points at -- the catalogue holds both assemblies, so the taxonomy
+# must too.
+catalogue: results/catalogues/aalborg_w.fa   # benchmarks/wwtp_lr/build_catalogue.sh
+catalogue_name: aalborg_w
 samples: benchmarks/wwtp_lr/samples.tsv
-call_dir: results/call_wwtp_lr
+call_dir: results/call_aalborg_w
 
 # Contig taxonomy from the earlier long-read run, rather than assigning the whole catalogue
 # against GTDB again -- the expensive part of detect, and the only part of that run reused here.
@@ -41,7 +44,7 @@ call_dir: results/call_wwtp_lr
 # not the one the table was built from, and the lineage filter would be working on very little.
 # Region taxonomy still runs: region names come from the detect run that made them, so an old
 # table describes different regions. It is a few thousand sequences, not 1.35 million.
-contig_taxonomy: FILL_IN/previous_run.assignRes2.tsv
+contig_taxonomy: results/catalogues/aalborg_w.contig_taxonomy.tsv
 
 derep:
   enabled: true
