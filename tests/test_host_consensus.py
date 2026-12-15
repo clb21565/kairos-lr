@@ -246,3 +246,41 @@ def test_class_with_no_informative_candidate_reports_none(tmp_path):
     r = pd.read_csv(out, sep="\t").iloc[0]
     assert r.consensus_rank == "domain" and pd.isna(r.consensus_rank_informative)
     assert r.n_informative == 0 and r.n_shallow == 1
+
+
+def test_merge_suffix_strips_gtdb_splits_only():
+    assert hc.merge_suffix("Myxococcota A") == "Myxococcota"
+    assert hc.merge_suffix("Burkholderiaceae C") == "Burkholderiaceae"
+    assert hc.merge_suffix("Escherichia coli_A") == "Escherichia coli"
+    # placeholder names end in digits and must survive untouched
+    for n in ("UBA10939", "CAZWVI01 sp964637165", "NIC37A-2", "GCA-016699535 sp016699535"):
+        assert hc.merge_suffix(n) == n
+
+
+def test_split_phyla_disagree_until_merged(tmp_path):
+    """Two candidates that an older GTDB called one phylum."""
+    loci, tax = _write(
+        tmp_path,
+        [dict(junction_class="J1", contig="a", pos=1, strand="+"),
+         dict(junction_class="J1", contig="split", pos=2, strand="+")],
+        [("a", BACT), ("split", "d_Bacteria;p_Myxococcota A;c_Polyangia;o_Polyangiales;"
+                                "f_Polyangiaceae;g_Sorangium;s_")])
+    out = tmp_path / "out.tsv"
+    hc.main(["--loci", str(loci), "--taxonomy", str(tax), "--out", str(out)])
+    assert pd.read_csv(out, sep="\t").loc[0, "consensus_rank"] == "domain"
+    hc.main(["--loci", str(loci), "--taxonomy", str(tax), "--out", str(out),
+             "--merge-gtdb-suffixes"])
+    r = pd.read_csv(out, sep="\t").iloc[0]
+    assert r.consensus_rank == "genus" and r.consensus_taxon == "Sorangium"
+
+
+def test_merging_does_not_join_genuinely_different_taxa(tmp_path):
+    loci, tax = _write(
+        tmp_path,
+        [dict(junction_class="J1", contig="a", pos=1, strand="+"),
+         dict(junction_class="J1", contig="far", pos=2, strand="+")],
+        [("a", BACT), ("far", FAR)])
+    out = tmp_path / "out.tsv"
+    hc.main(["--loci", str(loci), "--taxonomy", str(tax), "--out", str(out),
+             "--merge-gtdb-suffixes"])
+    assert pd.read_csv(out, sep="\t").loc[0, "consensus_rank"] == "domain"

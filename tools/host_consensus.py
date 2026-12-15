@@ -30,9 +30,20 @@ PREFIX = {"d": "domain", "p": "phylum", "c": "class", "o": "order",
           "f": "family", "g": "genus", "s": "species"}
 # GTDB writes d__Bacteria, mmseqs taxonomy writes d_Bacteria; accept either
 RANK_RE = re.compile(r"^([dpcofgs])_{1,2}(.*)$")
+# GTDB marks a lineage split off from an existing taxon with a trailing capital:
+# "Myxococcota A", "Burkholderiaceae C", "Escherichia coli_A". An older release had the
+# parent name alone, so two candidates can disagree here only because the clade was split
+# after the work being compared with. Placeholder names (UBA10939, CAZWVI01 sp964637165,
+# NIC37A-2) end in digits and are left alone.
+GTDB_SUFFIX = re.compile(r"(?:[ _][A-Z]{1,2})+$")
 
 
-def parse_lineage(s):
+def merge_suffix(name):
+    """'Myxococcota A' -> 'Myxococcota'; 'CAZWVI01 sp964637165' unchanged."""
+    return GTDB_SUFFIX.sub("", name) or name
+
+
+def parse_lineage(s, merge=False):
     """'d__Bacteria;p__Myxococcota;...' -> {'domain': 'Bacteria', ...}, empty ranks dropped.
 
     mmseqs truncates the lineage at the rank it could assign, so a short lineage is normal
@@ -45,7 +56,7 @@ def parse_lineage(s):
         if m:
             rank, name = PREFIX[m.group(1)], m.group(2).strip()
             if name:
-                out[rank] = name
+                out[rank] = merge_suffix(name) if merge else name
     return out
 
 
@@ -73,7 +84,7 @@ def consensus(lineages):
     return best
 
 
-def load_taxonomy(path):
+def load_taxonomy(path, merge=False):
     """contig -> lineage dict.
 
     Reads a GTDB-tk summary, a plain contig/lineage table, or mmseqs easy-taxonomy's
@@ -95,7 +106,7 @@ def load_taxonomy(path):
     lin_col = df.columns[col]
     sys.stderr.write(f"taxonomy: {len(df):,} rows, lineage from column {col + 1}"
                      f" ({hits[col]:.0%} of sampled rows parse)\n")
-    return {r: parse_lineage(l) for r, l in zip(df[name_col], df[lin_col])}
+    return {r: parse_lineage(l, merge) for r, l in zip(df[name_col], df[lin_col])}
 
 
 def summarise(out, col="consensus_rank", label=""):
@@ -120,6 +131,11 @@ def main(argv=None):
     ap.add_argument("--loci", required=True, help="junction_loci.tsv from junction_classes")
     ap.add_argument("--taxonomy", required=True, help="contig -> GTDB lineage")
     ap.add_argument("--classes", default="", help="junction_classes.tsv, to carry status through")
+    ap.add_argument("--merge-gtdb-suffixes", action="store_true",
+                    help="treat 'Myxococcota A' as 'Myxococcota': GTDB splits a clade by adding "
+                         "a trailing capital, so candidates can disagree only because the split "
+                         "postdates the work being compared with. Off by default -- a split is "
+                         "a real distinction, not only a renaming")
     ap.add_argument("--informative-rank", choices=RANKS, default="phylum",
                     help="a candidate classified no deeper than this is set aside for the "
                          "second consensus, rather than capping every other candidate")
@@ -129,7 +145,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     loci = pd.read_csv(a.loci, sep="\t", dtype={"contig": str})
-    tax = load_taxonomy(a.taxonomy)
+    tax = load_taxonomy(a.taxonomy, a.merge_gtdb_suffixes)
+    if a.merge_gtdb_suffixes:
+        sys.stderr.write("merging GTDB split suffixes: 'Myxococcota A' counts as 'Myxococcota'\n")
 
     rows = []
     for cid, g in loci.groupby("junction_class", sort=True):
