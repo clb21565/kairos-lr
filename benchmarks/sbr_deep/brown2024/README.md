@@ -45,3 +45,14 @@ Donor and recipients come from the same samples, reads and run, so this is a con
 comparison: non-detection here is mappability, not absence. Dereplication at the original kairos
 settings (0.99, -c 0.6, --cov-mode 1) keeps all 28 apart, because they overlap each other
 without being contained; k-mer containment between them reaches only 0.91.
+
+The figure is `mpha_redundancy_figure.svg`, drawn by `tools/redundancy_figure.py`:
+
+    python tools/redundancy_figure.py \
+        --redundancy benchmarks/sbr_deep/brown2024/mpha_kmer_redundancy.tsv \
+        --highlight 146_TBBIJ6883B_HS --highlight-label "predicted donor" \
+        --label-others "predicted recipients" \
+        --out benchmarks/sbr_deep/brown2024/mpha_redundancy_figure.svg
+
+Panel B (depth with every read against depth at `assess.min_mapq`) appears once
+`benchmarks/sbr_deep/mapq_depth.sh` has run; pass its output with `--depth`.

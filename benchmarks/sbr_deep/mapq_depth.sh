@@ -1,0 +1,70 @@
+#!/bin/bash
+#SBATCH -p shared -c 4 --mem 16G -t 2:00:00 -J mapq_depth -o mapq_depth_%j.log
+# Are the mphA recipient contigs absent, or just unmappable?
+#
+# tools/kmer_redundancy.py showed that 48-99.6% of their 150 bp windows hold no 31-mer that is
+# unique in the catalogue, so their reads can only tie (MAPQ 0) and count_features drops them
+# (assess.min_mapq 20) -> contig_state not_detected. This measures the other half: coverage of
+# the same contigs with every read counted (MAPQ 0) against the pipeline's own MAPQ bar, in each
+# deep sample. A contig that is abundant but unattributable has q0 depth >> q20 depth ~ 0; a
+# contig that is really absent has both near zero. The donor 146_TBBIJ6883B_HS is the control:
+# unique, so its two numbers should agree.
+#
+# Run from the repo root:  sbatch benchmarks/sbr_deep/mapq_depth.sh
+set -euo pipefail
+Q=${Q:-20}                                     # assess.min_mapq
+SAMPLES=${SAMPLES:-benchmarks/sbr_deep/samples.tsv}
+CONTIGS=${CONTIGS:-benchmarks/sbr_deep/brown2024/mpha_contigs.txt}
+ASM=${ASM:-results/assess}
+OUT=${OUT:-results/call_deep_derep/mpha_mapq_depth.tsv}
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/mapq_depth.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
+PY=$(for e in .snakemake/conda/*/; do [ -x "$e/bin/python" ] && "$e/bin/python" -c 'import pandas' 2>/dev/null \
+     && echo "$e/bin/python" && break; done)
+[ -n "$PY" ] || { echo "no conda env with pandas under .snakemake/conda" >&2; exit 1; }
+mkdir -p "$(dirname "$OUT")"
+REGIONS=$(tr '\n' ' ' < "$CONTIGS")
+
+printf 'sample\tcontig\tnumreads_q0\tmeandepth_q0\tbreadth_q0\tnumreads_q%s\tmeandepth_q%s\tbreadth_q%s\n' \
+    "$Q" "$Q" "$Q" > "$TMP/all.tsv"
+while IFS=$'\t' read -r s _; do
+  bam="$ASM/$s/$s.bam"
+  [ -s "$bam" ] || { echo "missing $bam, skipping" >&2; continue; }
+  [ -s "$bam.bai" ] || [ -s "${bam%.bam}.bai" ] || samtools index -@ 4 "$bam"
+  # pull the 28 contigs out once (index seeks), then measure the small BAM twice
+  samtools view -@ 4 -b -o "$TMP/sub.bam" "$bam" $REGIONS
+  samtools index "$TMP/sub.bam"
+  for q in 0 "$Q"; do
+    samtools coverage -q "$q" -Q 0 "$TMP/sub.bam" > "$TMP/cov.$q.tsv"
+  done
+  # coverage columns: rname startpos endpos numreads covbases coverage meandepth ...
+  $PY - "$s" "$TMP/cov.0.tsv" "$TMP/cov.$Q.tsv" "$CONTIGS" >> "$TMP/all.tsv" <<'PYEOF'
+import sys
+import pandas as pd
+s, a, b, cf = sys.argv[1:]
+want = [x.strip() for x in open(cf) if x.strip()]
+cols = ["#rname", "numreads", "coverage", "meandepth"]
+x = pd.read_csv(a, sep="\t")[cols].set_index("#rname")
+y = pd.read_csv(b, sep="\t")[cols].set_index("#rname")
+for c in want:
+    if c not in x.index:
+        print(f"{c} is not in the BAM header", file=sys.stderr)
+        continue
+    print("\t".join(map(str, [s, c, x.at[c, "numreads"], x.at[c, "meandepth"], x.at[c, "coverage"],
+                              y.at[c, "numreads"], y.at[c, "meandepth"], y.at[c, "coverage"]])))
+PYEOF
+  echo "measured $s" >&2
+done < <(tail -n +2 "$SAMPLES")
+mv "$TMP/all.tsv" "$OUT"
+
+$PY - "$OUT" "$Q" <<'PYEOF'
+import sys
+import pandas as pd
+out, q = sys.argv[1], sys.argv[2]
+t = pd.read_csv(out, sep="\t")
+t["depth_ratio"] = (t[f"meandepth_q{q}"] / t["meandepth_q0"]).round(3)
+g = t.groupby("contig").agg(q0=("meandepth_q0", "mean"), qN=(f"meandepth_q{q}", "mean"),
+                            breadth_q0=("breadth_q0", "mean"), kept=("depth_ratio", "mean"))
+print(f"mean over samples: depth at MAPQ 0 vs MAPQ >= {q} (kept = the fraction that survives)\n")
+print(g.sort_values("kept").round(3).to_string())
+PYEOF
+echo "wrote $OUT"

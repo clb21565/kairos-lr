@@ -81,3 +81,41 @@ def test_containment_is_directional(tmp_path):
     m = pd.read_csv(mat, sep="\t", index_col=0)
     assert m.at["P", "W"] == 1.0          # all of P's k-mers are in W
     assert m.at["W", "P"] < 0.5           # but W is longer than P
+
+
+rf = load("redundancy_figure")
+
+
+def test_figure_draws_a_bar_per_contig_and_marks_the_highlight(tmp_path):
+    t = pd.DataFrame([dict(contig=f"c{i}", length=1000, n_kmers=970, frac_shared=i / 10,
+                           max_contigs_on_a_kmer=i, median_contigs_on_a_kmer=1,
+                           frac_windows_no_unique_anchor=i / 10) for i in range(1, 6)])
+    red = tmp_path / "red.tsv"
+    t.to_csv(red, sep="\t", index=False)
+    out = tmp_path / "f.svg"
+    rf.main(["--redundancy", str(red), "--highlight", "c1", "--out", str(out)])
+    svg = out.read_text()
+    assert svg.count(rf.ACCENT) >= 1 and svg.count(rf.MUTED) >= 4      # 1 highlighted, 4 muted
+    assert svg.count("<path") == 5                                     # one bar per contig
+    # labels are selective: the highlight and the two ends, not one per bar
+    assert sum(svg.count(f">{p}%<") for p in (10, 20, 30, 40, 50)) <= 3
+    assert "c1" in svg and "</svg>" in svg
+
+
+def test_figure_adds_the_depth_panel_only_with_matching_rows(tmp_path):
+    t = pd.DataFrame([dict(contig=c, length=1000, n_kmers=970, frac_shared=0.5,
+                           max_contigs_on_a_kmer=2, median_contigs_on_a_kmer=1,
+                           frac_windows_no_unique_anchor=0.5) for c in ("c1", "c2")])
+    red = tmp_path / "red.tsv"
+    t.to_csv(red, sep="\t", index=False)
+    dep = tmp_path / "d.tsv"
+    pd.DataFrame([dict(sample="s", contig="c1", meandepth_q0=80.0, meandepth_q20=79.0),
+                  dict(sample="s", contig="c2", meandepth_q0=70.0, meandepth_q20=0.2)]).to_csv(
+        dep, sep="\t", index=False)
+    wide = tmp_path / "wide.svg"
+    rf.main(["--redundancy", str(red), "--depth", str(dep), "--out", str(wide)])
+    narrow = tmp_path / "narrow.svg"
+    rf.main(["--redundancy", str(red), "--out", str(narrow)])
+    key = "What the pipeline is allowed to count"
+    assert key in wide.read_text() and key not in narrow.read_text()
+    assert len(wide.read_text()) > len(narrow.read_text())
