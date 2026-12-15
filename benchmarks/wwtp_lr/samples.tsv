@@ -1,0 +1,3 @@
+sample	reads	read_type	timepoint	group	compartment
+WWTP_INF	FILL_IN/influent.fastq.gz	ont	2026-01-01	PLANT	INF
+WWTP_AS	FILL_IN/activated_sludge.fastq.gz	ont	2026-01-01	PLANT	AS

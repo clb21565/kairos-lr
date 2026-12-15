@@ -1,0 +1,17 @@
+# The negative control for benchmarks/wwtp_lr/config.yaml: the same data, the same rule, the
+# direction reversed. Elements in the sludge arriving in the influent's organisms is not a
+# process anyone expects, so this run should produce far fewer events than the forward one.
+#
+# If it produces comparably many, the forward result is not biology. The likeliest reason is
+# detection-limit asymmetry: whichever compartment is sequenced more shallowly reports `absent`
+# more often, and `absent` upstream is what makes an event. Comparing the two runs' prev_lam
+# distributions says whether that is what happened. This is cheap -- only call runs again -- and
+# much better learned here than from a reviewer.
+#
+#   EXTRA_CONFIG="benchmarks/wwtp_lr/config.yaml benchmarks/wwtp_lr/config_reverse.yaml" \
+#     sbatch slurm/kairos_driver.sbatch call
+call_dir: results/call_wwtp_lr_reverse
+call:
+  compartment_order: [AS, INF]
+  prior_compartments: [AS]
+  observed_compartments: [INF]
