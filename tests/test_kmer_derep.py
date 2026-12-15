@@ -5,6 +5,7 @@ import random
 import sys
 
 import numpy as np
+import pytest
 import pandas as pd
 
 _p = os.path.join(os.path.dirname(__file__), "..", "tools", "kmer_derep.py")
@@ -230,3 +231,20 @@ def test_greedy_end_to_end_reports_full_junction_retention(tmp_path, capsys):
     assert "novelty" in err
     df = pd.read_csv(out, sep="\t")
     assert set(df.columns) >= {"contig", "representative", "kept", "group_size"}
+
+
+def test_all_takes_every_contig(tmp_path):
+    rng = random.Random(14)
+    recs = [(f"c{i}", seq(4000, rng)) for i in range(5)]
+    fa, _ = _catalogue(tmp_path, recs)
+    out = tmp_path / "groups.tsv"
+    kd.main(["--catalogue", str(fa), "--all", "--out-groups", str(out), "--progress", "0"])
+    assert len(pd.read_csv(out, sep="\t")) == 5
+
+
+def test_contigs_and_all_are_exclusive(tmp_path):
+    rng = random.Random(15)
+    fa, names = _catalogue(tmp_path, [("a", seq(4000, rng))])
+    with pytest.raises(SystemExit):
+        kd.main(["--catalogue", str(fa), "--all", "--contigs", str(names),
+                 "--out-groups", str(tmp_path / "g.tsv")])

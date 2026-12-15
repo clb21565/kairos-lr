@@ -159,7 +159,11 @@ def junction_topup(jl, names, owner, lens, name_to_i):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--catalogue", required=True)
-    ap.add_argument("--contigs", required=True, help="one contig name per line")
+    ap.add_argument("--contigs", default="", help="one contig name per line")
+    ap.add_argument("--all", action="store_true",
+                    help="every contig in the catalogue, not a named subset. The subset only "
+                         "removes competitors inside itself: reads are mapped against the whole "
+                         "catalogue, so only this measures what a read actually competes with")
     ap.add_argument("-k", type=int, default=31)
     ap.add_argument("--scale", type=int, default=50, help="keep 1 k-mer in this many")
     ap.add_argument("--containment", default="0.8",
@@ -179,19 +183,24 @@ def main(argv=None):
                          "a comma-separated list sweeps them")
     ap.add_argument("--junction-loci", default="", help="measure what one representative would lose")
     ap.add_argument("--clusters", default="", help="existing derep clusters.tsv, to compare with")
+    ap.add_argument("--progress", type=int, default=200_000)
     ap.add_argument("--out-groups", required=True)
     a = ap.parse_args(argv)
 
-    want = {x.strip() for x in open(a.contigs) if x.strip()}
+    if bool(a.contigs) == bool(a.all):
+        sys.exit("give either --contigs or --all")
+    want = None if a.all else {x.strip() for x in open(a.contigs) if x.strip()}
     names, lens, sk = [], [], []
-    for name, seq in fasta(a.catalogue):
-        if name in want:
+    for i, (name, seq) in enumerate(fasta(a.catalogue), 1):
+        if want is None or name in want:
             names.append(name)
             lens.append(len(seq))
             sk.append(sketch(seq, a.k, a.scale))
-            if len(names) == len(want):
+            if want is not None and len(names) == len(want):
                 break
-    sys.stderr.write(f"{len(names):,} of {len(want):,} contigs found, "
+        if a.progress and i % a.progress == 0:
+            sys.stderr.write(f"  {i:,} contigs read\n")
+    sys.stderr.write(f"{len(names):,} of {len(want) if want else len(names):,} contigs found, "
                      f"{sum(len(s) for s in sk):,} sketch hashes\n")
     small = [i for i, s in enumerate(sk) if len(s) < a.min_sketch]
     judged = [i for i, s in enumerate(sk) if len(s) >= a.min_sketch]
