@@ -1,6 +1,8 @@
 """tools/kmer_redundancy.py: canonical k-mers, N handling, containment and unique anchors."""
+import collections
 import importlib.util
 import os
+import random
 import sys
 
 import numpy as np
@@ -119,3 +121,64 @@ def test_figure_adds_the_depth_panel_only_with_matching_rows(tmp_path):
     key = "What the pipeline is allowed to count"
     assert key in wide.read_text() and key not in narrow.read_text()
     assert len(wide.read_text()) > len(narrow.read_text())
+
+
+def test_reservoir_is_reproducible_and_uniform(tmp_path):
+    """Same seed, same contigs; over many seeds every contig turns up about equally often."""
+    fa = tmp_path / "cat.fasta"
+    fa.write_text("".join(f">c{i}\n{'ACGT' * 10}\n" for i in range(20)))
+    a, seen = kr.reservoir(str(fa), 5, seed=3)
+    b, _ = kr.reservoir(str(fa), 5, seed=3)
+    assert [n for n, _ in a] == [n for n, _ in b]
+    assert seen == 20 and len(a) == 5
+    counts = collections.Counter()
+    for s in range(400):
+        counts.update(n for n, _ in kr.reservoir(str(fa), 5, seed=s)[0])
+    assert len(counts) == 20                      # nothing is unreachable
+    assert min(counts.values()) > 0.5 * max(counts.values())
+
+
+def test_reservoir_respects_min_length(tmp_path):
+    fa = tmp_path / "cat.fasta"
+    fa.write_text(">short\nACGT\n>long\n" + "ACGT" * 50 + "\n")
+    picked, seen = kr.reservoir(str(fa), 5, seed=0, min_length=100)
+    assert seen == 1 and [n for n, _ in picked] == ["long"]
+
+
+def test_reservoir_takes_everything_when_sample_exceeds_catalogue(tmp_path):
+    fa = tmp_path / "cat.fasta"
+    fa.write_text(">a\nACGTACGTAC\n>b\nTTTTGGGGCC\n")
+    picked, seen = kr.reservoir(str(fa), 50, seed=1)
+    assert seen == 2 and sorted(n for n, _ in picked) == ["a", "b"]
+
+
+def test_summary_counts_blind_contigs_and_weights_by_length():
+    df = pd.DataFrame([
+        dict(contig="x", length=1000, frac_shared=1.0, median_contigs_on_a_kmer=9,
+             frac_windows_no_unique_anchor=1.0),
+        dict(contig="y", length=9000, frac_shared=0.0, median_contigs_on_a_kmer=1,
+             frac_windows_no_unique_anchor=0.0),
+    ])
+    s = kr.summarise(df, 150)
+    assert s["contigs_fully_blind"] == 1
+    assert s["frac_contigs_fully_blind"] == 0.5          # half the contigs
+    assert s["frac_of_bases_shared"] == 0.1              # but only a tenth of the sequence
+    assert s["frac_bases_blind"] == 0.1
+
+
+def test_sample_mode_runs_end_to_end(tmp_path):
+    """A catalogue of one repeated contig and many distinct ones profiles as mostly unique."""
+    rng = random.Random(0)
+    recs = [(f"u{i}", "".join(rng.choice("ACGT") for _ in range(400))) for i in range(30)]
+    dup = recs[0][1]
+    recs += [(f"copy{i}", dup) for i in range(3)]
+    fa = tmp_path / "cat.fasta"
+    fa.write_text("".join(f">{n}\n{s}\n" for n, s in recs))
+    out, summ = tmp_path / "p.tsv", tmp_path / "s.tsv"
+    kr.main(["--catalogue", str(fa), "--sample", "33", "--out-contigs", str(out),
+             "--out-summary", str(summ), "--progress", "0"])
+    prof = pd.read_csv(out, sep="\t").set_index("contig")
+    assert prof.loc["u0", "frac_shared"] == 1.0 and prof.loc["copy0", "frac_shared"] == 1.0
+    assert prof.loc["u1", "frac_shared"] == 0.0
+    s = pd.read_csv(summ, sep="\t").iloc[0]
+    assert s.contigs_sampled == 33 and s.contigs_fully_blind == 4
