@@ -78,6 +78,8 @@ FEATURES = config["features"]
 
 # ── Assess parameters (read mapping, count_features.py) ─────────────────────
 ASSESS = config["assess"]
+# shared junction classes (junction_classes.py): on unless assess.junction_classes is false
+JCLASS = bool(ASSESS.get("junction_classes", True))
 
 # ── Call parameters (detect_state.py, insitu.py) ────────────────────────────
 CALL = config["call"]
@@ -95,6 +97,7 @@ regions   = os.path.join(SCRIPTS_DIR, "regions-v2.py")
 get_HGT   = os.path.join(SCRIPTS_DIR, "get_hgt-v2.py")
 build_features = os.path.join(SCRIPTS_DIR, "build_features.py")
 count_features = os.path.join(SCRIPTS_DIR, "count_features.py")
+junction_classes = os.path.join(SCRIPTS_DIR, "junction_classes.py")
 detect_state   = os.path.join(SCRIPTS_DIR, "detect_state.py")
 insitu         = os.path.join(SCRIPTS_DIR, "insitu.py")
 

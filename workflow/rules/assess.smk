@@ -162,17 +162,21 @@ rule count_features:
         flanks=f"{DET}.features/flanks.bed",
         empty_sites=f"{DET}.features/empty_sites.tsv",
         contigs=f"{DET}.features/contigs.bed",
-        junctions=f"{DET}.features/junctions.fa"
+        junctions=f"{DET}.features/junctions.fa",
+        loci=[f"{DET}.features/junction_loci.tsv"] if JCLASS else []
     output:
         breakpoints=f"{ASM}/{{sample}}/{{sample}}.breakpoint_counts.tsv",
         empty_sites=f"{ASM}/{{sample}}/{{sample}}.empty_site_counts.tsv",
-        contigs=f"{ASM}/{{sample}}/{{sample}}.contig_counts.tsv"
+        contigs=f"{ASM}/{{sample}}/{{sample}}.contig_counts.tsv",
+        classes=[f"{ASM}/{{sample}}/{{sample}}.junction_class_counts.tsv"] if JCLASS else []
     params:
         read_type=read_type,
         overhang=lambda wc: ASSESS["overhang"]["short" if read_type(wc) in SHORT_TYPES else "long"],
         window_half=ASSESS.get("window_half", 75),
         window_min_aligned=ASSESS.get("window_min_aligned", 100),
-        junctions=lambda wc, input: f"--junctions {input.junctions}" if ASSESS["second_pass"] else ""
+        junctions=lambda wc, input: f"--junctions {input.junctions}" if ASSESS["second_pass"] else "",
+        classes=lambda wc, input, output: (f"--junction-loci {input.loci[0]} --out-classes {output.classes[0]}"
+                                           if JCLASS else "")
     conda:
         "../envs/python.yaml"
     shell:
@@ -192,6 +196,7 @@ rule count_features:
         " --window-half {params.window_half}"
         " --window-min-aligned {params.window_min_aligned}"
         " {params.junctions}"
+        " {params.classes}"
         " --out-breakpoints {output.breakpoints}"
         " --out-empty-sites {output.empty_sites}"
         " --out-contigs {output.contigs}"

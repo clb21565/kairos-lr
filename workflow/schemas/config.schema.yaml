@@ -61,6 +61,9 @@ properties:
       second_pass:       {type: boolean}
       window_half:       {type: integer, minimum: 1, default: 75}
       window_min_aligned: {type: integer, minimum: 1, default: 100}
+      junction_classes:  {type: boolean, default: true}
+      junction_class_identity: {type: number, minimum: 0, maximum: 1, default: 0.99}
+      junction_class_max_loci: {type: integer, minimum: 1, default: 500}
     required: [short_aligner, short_read_length, long_read_presets, min_mapq, junction_min_mapq, overhang, max_insert, empty_tolerance, second_pass]
   call:
     type: object
@@ -79,6 +82,7 @@ properties:
       lineage_filter:     {type: string, enum: [discordant, not_same, none]}
       unrefined:          {type: string, enum: [exclude, keep], default: exclude}
       seen:               {type: string, enum: [present, partial, window], default: present}
+      ambiguous_host:     {type: string, enum: [exclude, keep], default: exclude}
     required: [min_reads, alpha, absent_fraction, observed_compartments, prior_compartments, use_taxonomy,
                min_boundaries, contig_min_breadth, contig_breadth_ratio, lineage_filter]
   annotation:

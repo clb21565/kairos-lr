@@ -13,14 +13,16 @@ rule detect_state:
         events=f"{DET}.features/events.tsv",
         counts=expand("results/assess/{sample}/{sample}.{kind}_counts.tsv",
                       sample=SAMPLES.index if SAMPLES is not None else [],
-                      kind=["breakpoint", "empty_site", "contig"])
+                      kind=["breakpoint", "empty_site", "contig"] + (["junction_class"] if JCLASS else [])),
+        classes=[f"{DET}.features/junction_classes.tsv"] if JCLASS else []
     output:
         segments=f"{CALLDIR}/segments.tsv",
         states=f"{CALLDIR}/states.tsv",
         event_segments=f"{CALLDIR}/event_segments.tsv"
     params:
         pool=CALL.get("pool", "observation"),
-        window_min_prop=CALL.get("window_min_prop", 0.9)
+        window_min_prop=CALL.get("window_min_prop", 0.9),
+        classes=lambda wc, input: f"--junction-classes {input.classes[0]}" if input.classes else ""
     conda:
         "../envs/python.yaml"
     shell:
@@ -36,6 +38,7 @@ rule detect_state:
         " --contig-breadth-ratio {CALL[contig_breadth_ratio]}"
         " --window-min-prop {params.window_min_prop}"
         " --pool {params.pool}"
+        " {params.classes}"
         " --out-segments {output.segments}"
         " --out-states {output.states}"
         " --out-event-segments {output.event_segments}"
@@ -46,7 +49,9 @@ rule insitu:
         states=f"{CALLDIR}/states.tsv",
         segments=f"{CALLDIR}/segments.tsv",
         event_segments=f"{CALLDIR}/event_segments.tsv",
-        taxonomy=[f"{DET}.assignRes2.tsv"] if CALL["use_taxonomy"] else []
+        taxonomy=[f"{DET}.assignRes2.tsv"] if CALL["use_taxonomy"] else [],
+        junctions=([f"{DET}.features/junction_classes.tsv", f"{DET}.features/junction_loci.tsv"]
+                   if JCLASS else [])
     output:
         events=f"{CALLDIR}/insitu_events.tsv",
         excluded=f"{CALLDIR}/insitu_excluded.tsv"
@@ -55,7 +60,10 @@ rule insitu:
         prior=",".join(CALL["prior_compartments"]),
         unrefined=CALL.get("unrefined", "exclude"),
         seen=CALL.get("seen", "present"),
-        taxonomy=lambda wc, input: f"--contig-taxonomy {input.taxonomy[0]}" if input.taxonomy else ""
+        taxonomy=lambda wc, input: f"--contig-taxonomy {input.taxonomy[0]}" if input.taxonomy else "",
+        junctions=lambda wc, input: (f"--junction-classes {input.junctions[0]} --junction-loci {input.junctions[1]}"
+                                     f" --ambiguous-host {CALL.get('ambiguous_host', 'exclude')}"
+                                     if input.junctions else "")
     conda:
         "../envs/python.yaml"
     shell:
@@ -69,5 +77,6 @@ rule insitu:
         " --lineage-filter {CALL[lineage_filter]}"
         " --unrefined {params.unrefined}"
         " --seen {params.seen}"
+        " {params.junctions}"
         " --out {output.events}"
         " --excluded {output.excluded}"

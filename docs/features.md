@@ -147,6 +147,31 @@ This is each event contig's **own sequence**: the whole contig minus all of its 
 shared segments. Depth and breadth over it show whether the host contig itself is in a
 sample, as opposed to only its mobile segment.
 
+### `junction_classes.tsv` and `junction_loci.tsv` (with `assess.junction_classes`, default on)
+
+A junction read only says "this junction sequence is in the sample". If the same sequence
+occurs in several catalogue contigs, the aligner puts each read on one copy at random or ties
+it (MAPQ 0), so the breakpoint's own count loses reads and an `absent` call can be wrong. The
+original kairos assess avoided this by clustering its 150 bp windows at 99% before salmon.
+`junction_classes.py` does the same on the catalogue: the window of ±`assess.window_half` (75)
+bp around every breakpoint is aligned back to the whole catalogue (mappy, sr preset, secondary
+hits kept), and every full-length hit with identity ≥ `assess.junction_class_identity` (0.99)
+is a **locus** carrying the same junction. Breakpoints that share a locus form one **junction
+class**. Loci need not be breakpoints: a contig can carry the junction where detect placed no
+breakpoint.
+
+`junction_classes.tsv`, one row per breakpoint:
+
+| column | meaning |
+|---|---|
+| `junction_class` | class ID (JC…) |
+| `status` | `unique` (one locus: nothing changes), `shared` (≥ 2 loci), `repeat` (own locus not found, or more than `assess.junction_class_max_loci` hits: the list is incomplete; treated as shared) |
+| `n_loci`, `n_contigs`, `n_bps` | loci, contigs and breakpoints in the class |
+
+`junction_loci.tsv`, one row per locus of every class with ≥ 2 loci: `junction_class`,
+`contig`, `pos`, `strand`, `bp_ids` (breakpoints at that locus, if any). Assess counts reads
+at these.
+
 ## `results/assess/<sample>/`
 
 `<sample>.breakpoint_counts.tsv` has one row per breakpoint:
@@ -159,6 +184,11 @@ sample, as opposed to only its mobile segment.
 | `window_reads_tied` | reads that pass the same window rule but have MAPQ < `assess.junction_min_mapq` (MAPQ 0 by default): the aligner found an equally good placement elsewhere, typically a sister contig identical across the junction. Only primary alignments count, so each tied read sits on one of its equal copies at random and the total is split between them. These are the reads the original 99% window clustering would have credited to the cluster. Metadata only |
 | `flank_depth` | mean depth over `flanks.bed`, at MAPQ ≥ `assess.min_mapq` |
 | `mean_read_len`, `overhang` | used for λ |
+
+`<sample>.junction_class_counts.tsv` (with junction classes) has one row per class with ≥ 2
+loci: `span`, reads spanning the junction at any of its loci with ≥ `overhang` bp each side,
+**MAPQ 0 included** (the copies are identical over the window, so a tie can only be between
+them); `loci_with_reads`. This adds one small BAM lookup per locus and no extra pass over the reads.
 
 `<sample>.empty_site_counts.tsv` has one row per empty site:
 
@@ -217,7 +247,9 @@ events it belongs to). If one segment takes part in several events, it appears o
 | `contig_depth`, `contig_breadth` | pooled values with `call.pool: observation`. Depths add; breadths combine as 1 − ∏(1 − bᵢ) |
 | `lam`, `p_miss` | expected spanning reads if all hosts carry the segment, and P(N < *k* \| λ·f) |
 | `empty` | empty-site templates |
-| `carrier_frac_depth` | n_span / λ |
+| `carrier_frac_depth` | n_span / λ (empty for segments with a shared junction) |
+| `n_span_own` | spanning reads at the segment's own breakpoints, as before junction classes |
+| `junction_loci` | most loci any of the segment's breakpoints has (1 = all unique). Breakpoints with more take their class count: `n`, `n_left`/`n_right` and `n_span` then hold the class's spanning reads (plus own bridging pairs). `absent` stays valid (no copy has *k* reads although the own flank is covered); `present` says the junction is in the sample, not which host carries it (see `ambiguous_host` below) |
 | `carrier_frac_empty` | n / (n + empty) |
 | `n_window` | `window_reads` summed over the segment's breakpoints (and pooled samples) |
 | `n_window_tied` | `window_reads_tied` summed the same way (metadata) |
@@ -227,7 +259,8 @@ events it belongs to). If one segment takes part in several events, it appears o
 The last three reproduce kairos assess for comparison with the paper. They are not used to call
 `state`. Two differences remain: windows sit on the mappy-refined breakpoints, not on the raw
 asm5 alignment ends, and windows are not clustered at 99%, so reads tied between identical
-junctions (MAPQ 0) are not counted. They are reported separately as `n_window_tied`.
+junctions (MAPQ 0) are not counted. They are reported separately as `n_window_tied`. (The
+junction classes do count them, in `n` / `n_span`.)
 
 `state` takes one of four values:
 
@@ -262,8 +295,16 @@ junctions (MAPQ 0) are not counted. They are reported separately as `n_window_ti
 - `not_same` also keeps unresolved events.
 - `none` keeps every event.
 
+With junction classes, every event reports `recipient_junction_contigs` /
+`donor_junction_contigs` (other contigs carrying a junction of that side's segment),
+`*_junction_repeat` and, with taxonomy, `*_junction_discordant` (those of them whose lineage is
+discordant with the side's own contig). `call.ambiguous_host: exclude` (default) removes events
+whose recipient junction is carried by a discordant lineage or is a repeat: the reads cannot
+place the transfer in one host. Shared only within one lineage (redundant assemblies of the
+same host) is kept.
+
 Removed events are written to `insitu_excluded.tsv`, with a `reason` column (`unrefined`,
-`lineage_same`, `lineage_unresolved`, …).
+`lineage_same`, `lineage_unresolved`, `ambiguous_host`, …).
 
 Other columns:
 

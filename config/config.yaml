@@ -117,6 +117,13 @@ assess:
   empty_tolerance: 50             # bp an alignment break may sit from the empty-site junction
   second_pass: true               # short reads: realign clipped/unmapped reads near segment ends to
                                   # the empty-site sequences (split-read evidence for strobealign)
+  junction_classes: true          # junction windows (+-window_half bp) found at several catalogue loci
+                                  # are counted together at all their loci, ties included (the
+                                  # windows are identical, so reads cannot say which copy): no read
+                                  # is lost to a copy elsewhere (junction_classes.py; original kairos
+                                  # dereplicated its windows for the same reason)
+  junction_class_identity: 0.99   # identity of a full-length window hit that counts as a copy
+  junction_class_max_loci: 500    # copies listed per window; more: class status repeat
 
 
 # ── Call: detection states and in situ events ───────────────────────────────
@@ -145,6 +152,9 @@ call:
                             # False) have breakpoints at ORF ends, usually inside shared sequence, so
                             # junction reads there prove nothing. exclude: report them only in
                             # insitu_excluded.tsv (reason unrefined); keep: call them like the rest
+  ambiguous_host: exclude   # with junction classes: events whose recipient junction is also carried
+                            # by a contig of a discordant lineage (or a repeat) cannot be placed in a
+                            # host. exclude: insitu_excluded.tsv (reason ambiguous_host); keep: call
   seen: present             # what counts as present: present (strict, default); partial (partial
                             # counts too); window (original kairos breakpoint-window rule). For
                             # comparison runs; tools/call_funnel.py reports all three.

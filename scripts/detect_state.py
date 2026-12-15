@@ -35,6 +35,17 @@ A segment counts as present only when both the region and its host contig are se
   absent         n < k and P(N < k | lambda * f) <= alpha   (Poisson; f = --absent-fraction)
   undetermined   otherwise (too shallow to tell), or the segment has no breakpoint
 
+Shared junctions (--junction-classes, from junction_classes.py): when a breakpoint's junction
+window occurs at several catalogue loci, reads carrying it are placed on any copy, so the
+breakpoint's own count loses them. Such a breakpoint takes its class count instead: spanning
+reads at every locus of the class, ties included (junction_class_counts.tsv from
+count_features.py). n and n_span then hold class reads; n_span_own keeps the reads at the
+segment's own breakpoints, junction_loci is the most loci any of its breakpoints has (1: all
+unique). "absent" stays valid: no copy anywhere has k reads although the own flank is covered.
+"present" now means the junction sequence is in the sample, not necessarily in this host:
+insitu.py checks the other contigs of the class (ambiguous_host). carrier_frac_depth is left
+empty for shared junctions (class reads over one host's depth).
+
 kairos assess readout (reported, not used in the states above):
   n_window            reads in the original kairos assess windows (window_reads from count_features:
                       >= 100 bp aligned within +-75 bp of a breakpoint), summed over the segment's
@@ -86,6 +97,9 @@ def parse_args(argv=None):
     parser.add_argument("--pool", choices=["observation", "sample"], default="observation",
                         help="observation: sum each observation's samples before calling; "
                              "sample: call every sample on its own")
+    parser.add_argument("--junction-classes", default="",
+                        help="junction_classes.tsv from junction_classes.py: shared breakpoints use "
+                             "their class count (<sample>.junction_class_counts.tsv in --counts-dir)")
     parser.add_argument("--out-segments", required=True, help="segments.tsv (segment definitions)")
     parser.add_argument("--out-states", required=True, help="states.tsv (one row per observation x segment)")
     parser.add_argument("--out-event-segments", required=True,
@@ -130,12 +144,31 @@ def segments_from_events(events):
     return seg, sides[["event_id", "side", "segment_id"]]
 
 
-def load_counts(samples, counts_dir, contigs=None):
-    """Counts for the given samples; contig counts only for `contigs` (the segments' hosts) if given."""
+def load_counts(samples, counts_dir, contigs=None, classes=None):
+    """Counts for the given samples; contig counts only for `contigs` (the segments' hosts) if given.
+
+    classes: junction_classes.tsv as a DataFrame; shared breakpoints then take their class count."""
     bp, es, ct = [], [], []
     for s in samples["sample"]:
         d = os.path.join(counts_dir, s)
-        bp.append(pd.read_csv(os.path.join(d, f"{s}.breakpoint_counts.tsv"), sep="\t"))
+        b = pd.read_csv(os.path.join(d, f"{s}.breakpoint_counts.tsv"), sep="\t")
+        b["span_own"] = b["span"]
+        b["n_loci"] = 1
+        if classes is not None:
+            path = os.path.join(d, f"{s}.junction_class_counts.tsv")
+            if not os.path.exists(path):
+                sys.exit(f"--junction-classes given but {path} is missing (rerun count_features)")
+            cc = pd.read_csv(path, sep="\t", dtype={"junction_class": str})
+            b = b.drop(columns="n_loci").merge(classes, on="bp_id", how="left")
+            b = b.merge(cc[["junction_class", "span"]].rename(columns={"span": "class_span"}),
+                        on="junction_class", how="left")
+            shared = b["status"].isin(["shared", "repeat"]) & b["class_span"].notna()
+            # the class count includes the own locus, at a lower MAPQ bar: never below the own count
+            if shared.any():
+                b.loc[shared, "span"] = b.loc[shared, ["span", "class_span"]].max(axis=1).astype(b["span"].dtype)
+            b["n_loci"] = b["n_loci"].fillna(1).astype(int)
+            b = b.drop(columns=["junction_class", "status", "class_span"])
+        bp.append(b)
         es.append(pd.read_csv(os.path.join(d, f"{s}.empty_site_counts.tsv"), sep="\t"))
         c = pd.read_csv(os.path.join(d, f"{s}.contig_counts.tsv"), sep="\t")
         ct.append(c[c["contig"].isin(contigs)] if contigs is not None else c)
@@ -164,11 +197,16 @@ def call_states(seg, bp, es, ct, args, keys=OBS):
     L, a = bp["mean_read_len"], bp["overhang"]
     bp["lam"] = (bp["flank_depth"].fillna(0) * ((L - 2 * a) / L).clip(lower=0)).fillna(0)
     bp["n"] = bp["span"] + bp["bridge"]
+    if "span_own" not in bp.columns:                  # counts loaded without load_counts
+        bp["span_own"] = bp["span"]
+    if "n_loci" not in bp.columns:
+        bp["n_loci"] = 1
     for c in ("window_reads", "window_reads_tied"):   # counts from before the window readout
         if c not in bp.columns:
             bp[c] = float("nan")
     per_bp = bp.groupby(keys + ["bp_id"], as_index=False).agg(
-        n=("n", "sum"), n_span=("span", "sum"), lam=("lam", "sum"), flank_depth=("flank_depth", "sum"),
+        n=("n", "sum"), n_span=("span", "sum"), n_span_own=("span_own", "sum"), n_loci=("n_loci", "max"),
+        lam=("lam", "sum"), flank_depth=("flank_depth", "sum"),
         n_window=("window_reads", lambda x: x.sum(min_count=1)),
         n_window_tied=("window_reads_tied", lambda x: x.sum(min_count=1)))
     per_es = es.groupby(keys + ["es_id"], as_index=False)["empty"].sum()
@@ -184,7 +222,8 @@ def call_states(seg, bp, es, ct, args, keys=OBS):
     grid = obs.merge(seg[["segment_id", "contig", "empty_site"]], how="cross")
     agg = (seg_bp.merge(per_bp, on="bp_id")
            .groupby(keys + ["segment_id"], as_index=False)
-           .agg(n=("n", "sum"), n_span=("n_span", "sum"), lam=("lam", "sum"),
+           .agg(n=("n", "sum"), n_span=("n_span", "sum"), n_span_own=("n_span_own", "sum"),
+                junction_loci=("n_loci", "max"), lam=("lam", "sum"),
                 flank_depth=("flank_depth", "mean"),
                 n_window=("n_window", lambda x: x.sum(min_count=1)),
                 n_window_tied=("n_window_tied", lambda x: x.sum(min_count=1)),
@@ -209,7 +248,9 @@ def call_states(seg, bp, es, ct, args, keys=OBS):
     st["contig_window_prop"] = st["contig_window_prop"].round(3)
     st["contig_state"] = st["contig_state"].fillna("not_detected")
     st = st.merge(per_es.rename(columns={"es_id": "empty_site"}), on=keys + ["empty_site"], how="left")
-    st[["n", "n_span", "lam", "n_breakpoints"]] = st[["n", "n_span", "lam", "n_breakpoints"]].fillna(0)
+    st[["n", "n_span", "n_span_own", "lam", "n_breakpoints"]] = (
+        st[["n", "n_span", "n_span_own", "lam", "n_breakpoints"]].fillna(0))
+    st["junction_loci"] = st["junction_loci"].fillna(1)
     st["empty"] = st["empty"].where(st["empty_site"] != "", float("nan"))
 
     p_miss = pd.Series(poisson_cdf_below(k, st["lam"].to_numpy() * f), index=st.index)
@@ -221,16 +262,16 @@ def call_states(seg, bp, es, ct, args, keys=OBS):
     strict = ((st["n_breakpoints"] >= args.min_boundaries) & (st["boundaries"] == st["n_breakpoints"])
               & (st["contig_state"] == "present"))
     st.loc[(st["n"] >= k) & strict, "state"] = "present"
-    st["carrier_frac_depth"] = (st["n_span"] / st["lam"]).where(st["lam"] > 0).round(3)
+    st["carrier_frac_depth"] = (st["n_span"] / st["lam"]).where((st["lam"] > 0) & (st["junction_loci"] <= 1)).round(3)
     tot = st["n"] + st["empty"]
     st["carrier_frac_empty"] = (st["n"] / tot).where(tot > 0).round(3)
     st["lam"] = st["lam"].round(2)
     st["flank_depth"] = st["flank_depth"].round(2)
     cols = keys + ["segment_id", "state", "n", "n_left", "n_right", "boundaries", "n_breakpoints",
-                  "contig_state", "contig_depth", "contig_breadth", "n_span", "lam", "p_miss", "empty",
+                  "contig_state", "contig_depth", "contig_breadth", "n_span", "n_span_own", "junction_loci", "lam", "p_miss", "empty",
                   "flank_depth", "carrier_frac_depth", "carrier_frac_empty",
                   "n_window", "n_window_tied", "contig_window_prop", "contig_window_pass"]
-    return st[cols].astype({"n": int, "n_span": int, "n_breakpoints": int, "boundaries": int,
+    return st[cols].astype({"n": int, "n_span": int, "n_span_own": int, "junction_loci": int, "n_breakpoints": int, "boundaries": int,
                             "n_left": "Int64", "n_right": "Int64", "n_window": "Int64", "n_window_tied": "Int64",
                             "contig_window_pass": "boolean"})
 
@@ -250,11 +291,14 @@ def main(argv=None):
     keys = OBS + ["sample"] if args.pool == "sample" else OBS
     members = samples.groupby(OBS)["sample"].apply(lambda x: ",".join(x)).rename("samples").reset_index()
     host_contigs = set(seg["contig"])
+    classes = (pd.read_csv(args.junction_classes, sep="\t", dtype={"bp_id": str, "junction_class": str},
+                           usecols=["bp_id", "junction_class", "status", "n_loci"])
+               if args.junction_classes else None)
     counts = {}
     n_units = 0
     first = True
     for _, unit in samples.groupby(keys, sort=False):   # sample-sheet order, as before
-        bp, es, ct = load_counts(unit, args.counts_dir, host_contigs)
+        bp, es, ct = load_counts(unit, args.counts_dir, host_contigs, classes)
         states = call_states(seg, bp, es, ct, args, keys)
         del bp, es, ct
         if args.pool == "sample":

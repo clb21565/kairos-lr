@@ -34,6 +34,15 @@ each contig is tried as the recipient. Within a group, at timepoint t:
      whose contigs are classified and differ at some rank; not_same also keeps events whose
      lineages cannot be compared (unclassified, or identical as far as both go); none keeps all.
      Removed events go to --excluded with the reason.
+  7. Shared junctions (--junction-classes, --junction-loci from junction_classes.py): a junction
+     sequence found at several catalogue loci is counted for all of them together, so "present"
+     says the junction is in the sample, not which host carries it. recipient_junction_contigs /
+     donor_junction_contigs count the other contigs carrying a junction of that side's segment;
+     *_junction_discordant counts those whose lineage is discordant with the side's own contig
+     (needs --contig-taxonomy); *_junction_repeat is True when a class was too repetitive to
+     list completely. --ambiguous-host exclude (default) moves events whose recipient junction
+     is also carried by a discordant lineage, or is a repeat, to --excluded (reason
+     ambiguous_host): the transfer cannot be placed in a host. keep reports them.
 
 Per-sample states (detect_state --pool sample) have several rows per segment, timepoint and
 compartment. They are combined before the rules above, without summing any counts: the cell
@@ -83,6 +92,10 @@ def parse_args(argv=None):
                         help="events whose segment ends were not placed by alignment (refined False)")
     parser.add_argument("--seen", choices=["present", "partial", "window"], default="present",
                         help="what counts as present (see the module docstring)")
+    parser.add_argument("--junction-classes", default="", help="junction_classes.tsv (junction_classes.py)")
+    parser.add_argument("--junction-loci", default="", help="junction_loci.tsv (junction_classes.py)")
+    parser.add_argument("--ambiguous-host", choices=["exclude", "keep"], default="exclude",
+                        help="events whose recipient junction is shared with a discordant lineage")
     parser.add_argument("--out", required=True, help="insitu_events.tsv")
     parser.add_argument("--excluded", default="",
                         help="events removed by the unrefined or lineage filter, with the reason")
@@ -304,6 +317,21 @@ def call_group(g, st, ev, observed, prior, seg_contig, obs=None):
     return list(rows.values())
 
 
+def junction_sharing(seg, classes_path, loci_path):
+    """segment_id -> (other contigs carrying one of its junctions, any class a repeat)."""
+    jc = pd.read_csv(classes_path, sep="\t", dtype=str, keep_default_na=False)
+    jl = pd.read_csv(loci_path, sep="\t", dtype=str, keep_default_na=False)
+    contigs = jl.groupby("junction_class")["contig"].apply(set).to_dict()
+    bp_class = dict(zip(jc["bp_id"], jc["junction_class"]))
+    repeat = set(jc.loc[jc["status"] == "repeat", "junction_class"])
+    out = {}
+    for r in seg.itertuples(index=False):
+        cls = [bp_class[b] for b in (r.bp_left, r.bp_right) if b and b in bp_class]
+        others = set().union(*(contigs.get(c, set()) for c in cls)) - {r.contig} if cls else set()
+        out[r.segment_id] = (others, any(c in repeat for c in cls))
+    return out
+
+
 def main(argv=None):
     args = parse_args(argv)
     st, obs = read_states(args.states, seen=args.seen)
@@ -385,6 +413,29 @@ def main(argv=None):
               file=sys.stderr)
     elif args.lineage_filter != "none":
         sys.exit("--lineage-filter needs --contig-taxonomy (or use --lineage-filter none)")
+
+    if bool(args.junction_classes) != bool(args.junction_loci):
+        sys.exit("--junction-classes and --junction-loci go together")
+    if args.junction_classes:
+        share = junction_sharing(seg, args.junction_classes, args.junction_loci)
+        lin = read_lineages(args.contig_taxonomy) if args.contig_taxonomy else None
+        empty = [""] * len(RANKS)
+        for side in ("recipient", "donor"):
+            info = [share.get(sg, (set(), False)) for sg in out[f"{side}_segment"]]
+            out[f"{side}_junction_contigs"] = [len(o) for o, _ in info]
+            out[f"{side}_junction_repeat"] = [rp for _, rp in info]
+            if lin is not None:
+                out[f"{side}_junction_discordant"] = [
+                    sum(lineage_relation(lin.get(c, empty), lin.get(o, empty))[0] == "discordant" for o in others)
+                    for c, (others, _) in zip(out[f"{side}_contig"], info)]
+        if args.ambiguous_host == "exclude":
+            amb = out["recipient_junction_repeat"].astype(bool)
+            if lin is not None:
+                amb = amb | (out["recipient_junction_discordant"] > 0)
+            excluded.append(out[amb].assign(reason="ambiguous_host"))
+            out = out[~amb]
+            print(f"ambiguous host (recipient junction shared with a discordant lineage or a repeat): "
+                  f"removed {int(amb.sum())} events", file=sys.stderr)
 
     if args.excluded:
         ex = pd.concat(excluded, ignore_index=True) if excluded else out.head(0)
