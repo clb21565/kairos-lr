@@ -249,7 +249,8 @@ events it belongs to). If one segment takes part in several events, it appears o
 | `empty` | empty-site templates |
 | `carrier_frac_depth` | n_span / λ (empty for segments with a shared junction) |
 | `n_span_own` | spanning reads at the segment's own breakpoints, as before junction classes |
-| `junction_loci` | most loci any of the segment's breakpoints has (1 = all unique). Breakpoints with more take their class count: `n`, `n_left`/`n_right` and `n_span` then hold the class's spanning reads (plus own bridging pairs). `absent` stays valid (no copy has *k* reads although the own flank is covered); `present` says the junction is in the sample, not which host carries it (see `ambiguous_host` below) |
+| `n_span_class` | spanning reads over every locus of the segment's junction classes (ties included). At a shared junction this is what the junction is worth in the sample as a whole, spread over `junction_loci` copies |
+| `junction_loci` | most loci any of the segment's breakpoints has (1 = all unique) |
 | `carrier_frac_empty` | n / (n + empty) |
 | `n_window` | `window_reads` summed over the segment's breakpoints (and pooled samples) |
 | `n_window_tied` | `window_reads_tied` summed the same way (metadata) |
@@ -260,7 +261,16 @@ The last three reproduce kairos assess for comparison with the paper. They are n
 `state`. Two differences remain: windows sit on the mappy-refined breakpoints, not on the raw
 asm5 alignment ends, and windows are not clustered at 99%, so reads tied between identical
 junctions (MAPQ 0) are not counted. They are reported separately as `n_window_tied`. (The
-junction classes do count them, in `n` / `n_span`.)
+junction classes do count them, in `n_span_class`, and with `call.shared_junction: pool` in
+`n` / `n_span` too.)
+
+What a shared junction's class count may do is `call.shared_junction`:
+
+| mode | effect |
+|---|---|
+| `block_absent` (default) | the class count only keeps the segment out of `absent` (`n_span_class` ≥ *k* with `junction_loci` > 1 → `undetermined`). `n`, `n_left`/`n_right` and `n_span` stay the segment's own reads, so `partial` and `present` still name a host |
+| `pool` | the class count replaces the breakpoint's own count, so it also drives `partial` and `present`. Those then say the junction is in the sample, not which host carries it (see `ambiguous_host`); on the SBR deep catalogue 76% of breakpoints are shared over a median of 13 loci, and presence rises about fourfold |
+| `ignore` | `n_span_class` and `junction_loci` are reported, nothing else changes |
 
 `state` takes one of four values:
 
@@ -268,7 +278,7 @@ junction classes do count them, in `n` / `n_span`.)
 |---|---|
 | `present` | the segment has ≥ `call.min_boundaries` breakpoints, **every** breakpoint has ≥ *k* junction reads, **and** `contig_state` is present |
 | `partial` | ≥ *k* junction reads in total, but not present: one boundary only, a contig-end segment, or the host contig not detected |
-| `absent` | n < *k* and P(N < *k* \| λ·f) ≤ α |
+| `absent` | n < *k* and P(N < *k* \| λ·f) ≤ α. Not given at a shared junction whose class has ≥ *k* reads (`call.shared_junction`): the segment's own count is then not evidence of absence |
 | `undetermined` | anything else (too shallow), or no breakpoints |
 
 ### `insitu_events.tsv`

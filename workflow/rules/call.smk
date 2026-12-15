@@ -22,7 +22,8 @@ rule detect_state:
     params:
         pool=CALL.get("pool", "observation"),
         window_min_prop=CALL.get("window_min_prop", 0.9),
-        classes=lambda wc, input: f"--junction-classes {input.classes[0]}" if input.classes else ""
+        classes=lambda wc, input: f"--junction-classes {input.classes[0]}" if input.classes else "",
+        shared_junction=CALL.get("shared_junction", "block_absent")
     conda:
         "../envs/python.yaml"
     shell:
@@ -39,6 +40,7 @@ rule detect_state:
         " --window-min-prop {params.window_min_prop}"
         " --pool {params.pool}"
         " {params.classes}"
+        " --shared-junction {params.shared_junction}"
         " --out-segments {output.segments}"
         " --out-states {output.states}"
         " --out-event-segments {output.event_segments}"

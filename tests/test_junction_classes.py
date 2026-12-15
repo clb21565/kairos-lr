@@ -120,17 +120,34 @@ def test_detect_state_uses_class_count(tmp_path):
                             dict(bp_id="B3", junction_class="JC3", status="unique", n_loci=1),
                             dict(bp_id="B4", junction_class="JC4", status="unique", n_loci=1)])
     samples = pd.DataFrame([dict(sample="s1", group="G", timepoint="1", compartment="X")])
-    bp, es, ct = ds.load_counts(samples, str(tmp_path / "counts"), None, classes)
     seg = pd.DataFrame([dict(segment_id="S1", contig="C1", bp_left="B1", bp_right="B2", empty_site=""),
                         dict(segment_id="S2", contig="C2", bp_left="B3", bp_right="B4", empty_site="")])
-    args = type("A", (), dict(min_reads=2, alpha=0.05, absent_fraction=1.0, min_boundaries=2,
-                              window_min_prop=0.9, contig_min_breadth=0.5, contig_breadth_ratio=0.5))
-    st = ds.call_states(seg, bp, es, ct, args).set_index("segment_id")
-    # S1: the shared left breakpoint gets the class's 9 reads; the unique right one keeps its 1
+
+    def states(mode):
+        bp, es, ct = ds.load_counts(samples, str(tmp_path / "counts"), None, classes, mode)
+        args = type("A", (), dict(min_reads=2, alpha=0.05, absent_fraction=1.0, min_boundaries=2,
+                                  window_min_prop=0.9, contig_min_breadth=0.5, contig_breadth_ratio=0.5,
+                                  shared_junction=mode))
+        return ds.call_states(seg, bp, es, ct, args).set_index("segment_id")
+
+    # pool: the shared left breakpoint takes the class's 9 reads; the unique right one keeps its 1
+    st = states("pool")
     assert st.loc["S1", "n_left"] == 9 and st.loc["S1", "n_right"] == 1
     assert st.loc["S1", "n_span_own"] == 1 and st.loc["S1", "junction_loci"] == 3
     assert st.loc["S1", "state"] == "partial" and pd.isna(st.loc["S1", "carrier_frac_depth"])
     assert st.loc["S2", "junction_loci"] == 1 and st.loc["S2", "n_span_own"] == st.loc["S2", "n_span"] == 3
+
+    # block_absent: the class count is reported but does not make S1 partial; it does keep the
+    # segment out of absent, which its own 1 read (against lam 20) would otherwise earn
+    st = states("block_absent")
+    assert st.loc["S1", "n_left"] == 0 and st.loc["S1", "n_span"] == st.loc["S1", "n_span_own"] == 1
+    assert st.loc["S1", "n_span_class"] == 10 and st.loc["S1", "junction_loci"] == 3
+    assert st.loc["S1", "state"] == "undetermined"
+
+    # ignore: same counts as block_absent, but nothing stops the absent call
+    st = states("ignore")
+    assert st.loc["S1", "n_span"] == 1 and st.loc["S1", "n_span_class"] == 10
+    assert st.loc["S1", "state"] == "absent"
 
 
 def run_insitu(tmp_path, lineages, mode="exclude"):

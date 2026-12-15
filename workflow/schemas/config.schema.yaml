@@ -83,6 +83,7 @@ properties:
       unrefined:          {type: string, enum: [exclude, keep], default: exclude}
       seen:               {type: string, enum: [present, partial, window], default: present}
       ambiguous_host:     {type: string, enum: [exclude, keep], default: exclude}
+      shared_junction:    {type: string, enum: [block_absent, pool, ignore], default: block_absent}
     required: [min_reads, alpha, absent_fraction, observed_compartments, prior_compartments, use_taxonomy,
                min_boundaries, contig_min_breadth, contig_breadth_ratio, lineage_filter]
   annotation:

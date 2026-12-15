@@ -100,6 +100,13 @@ def parse_args(argv=None):
     parser.add_argument("--junction-classes", default="",
                         help="junction_classes.tsv from junction_classes.py: shared breakpoints use "
                              "their class count (<sample>.junction_class_counts.tsv in --counts-dir)")
+    parser.add_argument("--shared-junction", choices=["block_absent", "pool", "ignore"],
+                        default="block_absent",
+                        help="what the class count of a shared junction may do. block_absent "
+                             "(default): it only keeps the segment from being called absent; "
+                             "partial and present still need the segment's own reads. pool: it "
+                             "replaces the segment's own count, so it can also make a segment "
+                             "partial or present. ignore: classes are read but not used")
     parser.add_argument("--out-segments", required=True, help="segments.tsv (segment definitions)")
     parser.add_argument("--out-states", required=True, help="states.tsv (one row per observation x segment)")
     parser.add_argument("--out-event-segments", required=True,
@@ -144,10 +151,11 @@ def segments_from_events(events):
     return seg, sides[["event_id", "side", "segment_id"]]
 
 
-def load_counts(samples, counts_dir, contigs=None, classes=None):
+def load_counts(samples, counts_dir, contigs=None, classes=None, shared="block_absent"):
     """Counts for the given samples; contig counts only for `contigs` (the segments' hosts) if given.
 
-    classes: junction_classes.tsv as a DataFrame; shared breakpoints then take their class count."""
+    classes: junction_classes.tsv as a DataFrame. A shared breakpoint's class count is kept in
+    class_span either way; with shared="pool" it also replaces the breakpoint's own span."""
     bp, es, ct = [], [], []
     for s in samples["sample"]:
         d = os.path.join(counts_dir, s)
@@ -162,12 +170,14 @@ def load_counts(samples, counts_dir, contigs=None, classes=None):
             b = b.drop(columns="n_loci").merge(classes, on="bp_id", how="left")
             b = b.merge(cc[["junction_class", "span"]].rename(columns={"span": "class_span"}),
                         on="junction_class", how="left")
-            shared = b["status"].isin(["shared", "repeat"]) & b["class_span"].notna()
+            is_shared = b["status"].isin(["shared", "repeat"]) & b["class_span"].notna()
             # the class count includes the own locus, at a lower MAPQ bar: never below the own count
-            if shared.any():
-                b.loc[shared, "span"] = b.loc[shared, ["span", "class_span"]].max(axis=1).astype(b["span"].dtype)
+            b["class_span"] = b["class_span"].where(is_shared).fillna(b["span"])
+            b["class_span"] = b[["span", "class_span"]].max(axis=1).astype(b["span"].dtype)
+            if shared == "pool" and is_shared.any():
+                b.loc[is_shared, "span"] = b.loc[is_shared, "class_span"]
             b["n_loci"] = b["n_loci"].fillna(1).astype(int)
-            b = b.drop(columns=["junction_class", "status", "class_span"])
+            b = b.drop(columns=["junction_class", "status"])
         bp.append(b)
         es.append(pd.read_csv(os.path.join(d, f"{s}.empty_site_counts.tsv"), sep="\t"))
         c = pd.read_csv(os.path.join(d, f"{s}.contig_counts.tsv"), sep="\t")
@@ -201,11 +211,14 @@ def call_states(seg, bp, es, ct, args, keys=OBS):
         bp["span_own"] = bp["span"]
     if "n_loci" not in bp.columns:
         bp["n_loci"] = 1
+    if "class_span" not in bp.columns:
+        bp["class_span"] = bp["span"]
     for c in ("window_reads", "window_reads_tied"):   # counts from before the window readout
         if c not in bp.columns:
             bp[c] = float("nan")
     per_bp = bp.groupby(keys + ["bp_id"], as_index=False).agg(
-        n=("n", "sum"), n_span=("span", "sum"), n_span_own=("span_own", "sum"), n_loci=("n_loci", "max"),
+        n=("n", "sum"), n_span=("span", "sum"), n_span_own=("span_own", "sum"),
+        n_span_class=("class_span", "sum"), n_loci=("n_loci", "max"),
         lam=("lam", "sum"), flank_depth=("flank_depth", "sum"),
         n_window=("window_reads", lambda x: x.sum(min_count=1)),
         n_window_tied=("window_reads_tied", lambda x: x.sum(min_count=1)))
@@ -223,6 +236,7 @@ def call_states(seg, bp, es, ct, args, keys=OBS):
     agg = (seg_bp.merge(per_bp, on="bp_id")
            .groupby(keys + ["segment_id"], as_index=False)
            .agg(n=("n", "sum"), n_span=("n_span", "sum"), n_span_own=("n_span_own", "sum"),
+                n_span_class=("n_span_class", "sum"),
                 junction_loci=("n_loci", "max"), lam=("lam", "sum"),
                 flank_depth=("flank_depth", "mean"),
                 n_window=("n_window", lambda x: x.sum(min_count=1)),
@@ -248,8 +262,8 @@ def call_states(seg, bp, es, ct, args, keys=OBS):
     st["contig_window_prop"] = st["contig_window_prop"].round(3)
     st["contig_state"] = st["contig_state"].fillna("not_detected")
     st = st.merge(per_es.rename(columns={"es_id": "empty_site"}), on=keys + ["empty_site"], how="left")
-    st[["n", "n_span", "n_span_own", "lam", "n_breakpoints"]] = (
-        st[["n", "n_span", "n_span_own", "lam", "n_breakpoints"]].fillna(0))
+    st[["n", "n_span", "n_span_own", "n_span_class", "lam", "n_breakpoints"]] = (
+        st[["n", "n_span", "n_span_own", "n_span_class", "lam", "n_breakpoints"]].fillna(0))
     st["junction_loci"] = st["junction_loci"].fillna(1)
     st["empty"] = st["empty"].where(st["empty_site"] != "", float("nan"))
 
@@ -257,6 +271,11 @@ def call_states(seg, bp, es, ct, args, keys=OBS):
     st["p_miss"] = p_miss.round(4)
     st["state"] = "undetermined"
     st.loc[(st["n_breakpoints"] > 0) & (p_miss <= args.alpha), "state"] = "absent"
+    # a junction shared with other catalogue loci loses its reads to them: the segment's own count
+    # can be zero while the junction is plainly in the sample, so absent is not safe there
+    if getattr(args, "shared_junction", "block_absent") != "ignore":
+        st.loc[(st["state"] == "absent") & (st["junction_loci"] > 1)
+               & (st["n_span_class"] >= k), "state"] = "undetermined"
     st["boundaries"] = (st[["n_left", "n_right"]] >= k).sum(axis=1)
     st.loc[st["n"] >= k, "state"] = "partial"
     strict = ((st["n_breakpoints"] >= args.min_boundaries) & (st["boundaries"] == st["n_breakpoints"])
@@ -268,10 +287,10 @@ def call_states(seg, bp, es, ct, args, keys=OBS):
     st["lam"] = st["lam"].round(2)
     st["flank_depth"] = st["flank_depth"].round(2)
     cols = keys + ["segment_id", "state", "n", "n_left", "n_right", "boundaries", "n_breakpoints",
-                  "contig_state", "contig_depth", "contig_breadth", "n_span", "n_span_own", "junction_loci", "lam", "p_miss", "empty",
+                  "contig_state", "contig_depth", "contig_breadth", "n_span", "n_span_own", "n_span_class", "junction_loci", "lam", "p_miss", "empty",
                   "flank_depth", "carrier_frac_depth", "carrier_frac_empty",
                   "n_window", "n_window_tied", "contig_window_prop", "contig_window_pass"]
-    return st[cols].astype({"n": int, "n_span": int, "n_span_own": int, "junction_loci": int, "n_breakpoints": int, "boundaries": int,
+    return st[cols].astype({"n": int, "n_span": int, "n_span_own": int, "n_span_class": int, "junction_loci": int, "n_breakpoints": int, "boundaries": int,
                             "n_left": "Int64", "n_right": "Int64", "n_window": "Int64", "n_window_tied": "Int64",
                             "contig_window_pass": "boolean"})
 
@@ -298,7 +317,7 @@ def main(argv=None):
     n_units = 0
     first = True
     for _, unit in samples.groupby(keys, sort=False):   # sample-sheet order, as before
-        bp, es, ct = load_counts(unit, args.counts_dir, host_contigs, classes)
+        bp, es, ct = load_counts(unit, args.counts_dir, host_contigs, classes, args.shared_junction)
         states = call_states(seg, bp, es, ct, args, keys)
         del bp, es, ct
         if args.pool == "sample":
