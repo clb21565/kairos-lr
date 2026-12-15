@@ -102,3 +102,40 @@ def test_an_unknown_compartment_in_the_order_is_refused(tmp_path):
     with pytest.raises(SystemExit):
         run(tmp_path, ARRIVED, "--order-by", "compartment",
             "--compartment-order", "INF,EFFLUENT", "--prior", "INF", "--observed", "AS")
+
+
+# ── how well powered was the upstream absence ───────────────────────────────────────────────
+
+def test_an_event_reports_the_power_behind_its_upstream_absence(tmp_path):
+    """With compartments as the order this carries the whole claim: an influent sample too
+    shallow to see a rare organism reports absent for want of reads, not want of element."""
+    out = run(tmp_path, ARRIVED, "--order-by", "compartment", "--prior", "INF",
+              "--observed", "AS")
+    r = out.iloc[0]
+    assert float(r.prev_lam) == 10.0          # the states fixture's flank depth
+    assert float(r.prev_p_miss) == 0.0
+
+
+def test_low_upstream_power_is_visible_on_the_row(tmp_path):
+    rows = []
+    for t, f, seg, st in ARRIVED:
+        row = {"group": "G", "timepoint": t, "compartment": f, "segment_id": seg, "state": st,
+               "n": 5 if st == "present" else 0, "n_span": 0, "lam": 10, "p_miss": 0.0,
+               "empty": float("nan"), "flank_depth": 10, "carrier_frac_depth": 0.5,
+               "carrier_frac_empty": "", "n_breakpoints": 2}
+        if f == "INF" and seg == "SR":        # the recipient's junction, barely covered upstream
+            row["lam"], row["p_miss"] = 0.4, 0.67
+        rows.append(row)
+    pd.DataFrame(rows).to_csv(tmp_path / "states.tsv", sep="\t", index=False)
+    pd.DataFrame({"segment_id": ["SR", "SD"], "contig": ["R", "D"],
+                  "bp_left": ["B1", "B2"], "bp_right": ["", ""]}
+                 ).to_csv(tmp_path / "segments.tsv", sep="\t", index=False)
+    pd.DataFrame({"event_id": ["EV1"], "segment_1": ["SR"], "segment_2": ["SD"]}
+                 ).to_csv(tmp_path / "ev.tsv", sep="\t", index=False)
+    ins.main(["--states", str(tmp_path / "states.tsv"),
+              "--segments", str(tmp_path / "segments.tsv"),
+              "--event-segments", str(tmp_path / "ev.tsv"), "--lineage-filter", "none",
+              "--order-by", "compartment", "--prior", "INF", "--observed", "AS",
+              "--out", str(tmp_path / "out.tsv"), "--excluded", str(tmp_path / "ex.tsv")])
+    r = pd.read_csv(tmp_path / "out.tsv", sep="\t").iloc[0]
+    assert r.prev_lam == 0.4 and r.prev_p_miss == 0.67   # still called, but the row says why to doubt it

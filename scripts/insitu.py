@@ -332,6 +332,15 @@ def call_group(g, st, ev, observed, prior, seg_contig, obs=None):
                          if (rec, tp, ff) in grp.state and
                          pd.notna(grp.row.loc[(rec, tp, ff), "empty"])]
             prev_empty = sum(prev_vals) if prev_vals else None
+            # How well powered the upstream comparison was. With compartments as the order this
+            # is the whole weight of the claim: an influent sample that simply lacks the depth to
+            # see a rare organism reports `absent` for want of reads, not for want of the element.
+            prev_lam = max((grp.row.loc[(rec, tp, ff), "lam"] for ff in prior
+                            if (rec, tp, ff) in grp.state
+                            and pd.notna(grp.row.loc[(rec, tp, ff), "lam"])), default=None)
+            prev_p_miss = min((grp.row.loc[(rec, tp, ff), "p_miss"] for ff in prior
+                               if (rec, tp, ff) in grp.state
+                               and pd.notna(grp.row.loc[(rec, tp, ff), "p_miss"])), default=None)
             tier = "A" if prev_state == "absent" else "B"
 
             later = [tt for tt in grp.times if tt > t]
@@ -353,6 +362,7 @@ def call_group(g, st, ev, observed, prior, seg_contig, obs=None):
                 "recipient_carrier_frac_depth": r["carrier_frac_depth"],
                 "recipient_carrier_frac_empty": r["carrier_frac_empty"],
                 "prev_t": tp, "prev_state": prev_state, "prev_empty_reads": prev_empty,
+                "prev_lam": prev_lam, "prev_p_miss": prev_p_miss,
                 "donor_contig": seg_contig[don], "donor_segment": don,
                 "donor_last_t": donor_last[0], "donor_last_compartment": donor_last[1],
                 "persistence": persistence,
@@ -442,7 +452,7 @@ def main(argv=None):
             "recipient_samples", "samples_present", "recipient_reads",
             "recipient_reads_left", "recipient_reads_right", "recipient_contig_breadth",
             "recipient_carrier_frac_depth", "recipient_carrier_frac_empty",
-            "prev_timepoint", "prev_state", "prev_empty_reads",
+            "prev_timepoint", "prev_state", "prev_empty_reads", "prev_lam", "prev_p_miss",
             "donor_contig", "donor_segment", "donor_last_timepoint", "donor_last_compartment",
             "persistence", "refined", "recipient_capped", "donor_capped"]
     out = pd.DataFrame(rows, columns=cols)

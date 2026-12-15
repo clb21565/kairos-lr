@@ -296,6 +296,13 @@ What a shared junction's class count may do is `call.shared_junction`:
     sampled once each, so the sludge host may have carried it before the water arrived, or
     acquired it from something the sampling missed. `prior` and `observed` must be disjoint
     here, or nothing is ever new.
+- `prev_lam` and `prev_p_miss` say how well powered the upstream comparison was: the expected
+  spanning reads at the recipient's junction in the prior compartment, and the probability of
+  having seen none if it were carried. Under `order_by: compartment` these carry the weight of
+  the whole claim -- an influent sample too shallow to see a rare organism reports `absent` for
+  want of reads, not for want of the element. A tier A event with `prev_lam` below `call.min_reads`
+  is an absence nobody could have detected. Both are reported rather than filtered on, because
+  what counts as enough depends on the design.
 - A recipient or donor must be `present` at the timepoints that define the event.
 - `partial` never counts as seen before: a segment that was `partial` earlier can still be
   called new later (it only lowers the tier to B).
