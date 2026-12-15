@@ -122,12 +122,15 @@ PYEOF
 "$SAMTOOLS" coverage -q "$Q" "$WORK/subset.sorted.bam" > "$WORK/cov_qN.txt"
 
 # ── 4. before and after ─────────────────────────────────────────────────────────────────────
-"$PY" - "$WORK/cov_q0.txt" "$WORK/cov_qN.txt" "$BEFORE" "$OUT" "$SAMPLE" <<'PYEOF'
+"$PY" - "$WORK/cov_q0.txt" "$WORK/cov_qN.txt" "$BEFORE" "$OUT" "$SAMPLE" "$WORK/regions.txt" <<'PYEOF'
 import sys
 import pandas as pd
 
-q0 = pd.read_csv(sys.argv[1], sep="\t").set_index("#rname")
-qN = pd.read_csv(sys.argv[2], sep="\t").set_index("#rname")
+# samtools coverage reports every sequence in the BAM header, not just the regions the
+# subset holds, so cut it back to the contigs actually asked for.
+want = [x.strip() for x in open(sys.argv[6]) if x.strip()]
+q0 = pd.read_csv(sys.argv[1], sep="\t").set_index("#rname").reindex(want)
+qN = pd.read_csv(sys.argv[2], sep="\t").set_index("#rname").reindex(want)
 now = pd.DataFrame({"q0": q0.meandepth, "qN": qN.meandepth,
                     "breadth_q0": q0.coverage})
 now["kept"] = (now.qN / now.q0).where(now.q0 > 0).round(3)
