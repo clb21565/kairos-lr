@@ -248,3 +248,16 @@ def test_contigs_and_all_are_exclusive(tmp_path):
     with pytest.raises(SystemExit):
         kd.main(["--catalogue", str(fa), "--all", "--contigs", str(names),
                  "--out-groups", str(tmp_path / "g.tsv")])
+
+
+def test_greedy_keeps_a_contig_too_short_to_judge():
+    """Folding on one or two hashes is a coin toss, and a wrong fold deletes a contig."""
+    rng = random.Random(16)
+    g = seq(40000, rng)
+    full = kd.sketch(g.encode(), 31, 50)
+    tiny = kd.sketch(g[:600].encode(), 31, 50)       # a handful of hashes, all inside full
+    assert len(tiny) < 5
+    kept, owner = kd.greedy_cover([full, tiny], [0, 1], 0.2, min_sketch=5)
+    assert owner[1] == 1 and sorted(kept) == [0, 1]
+    kept, owner = kd.greedy_cover([full, tiny], [0, 1], 0.2, min_sketch=1)
+    assert owner[1] == 0                             # judged, and folded, when allowed

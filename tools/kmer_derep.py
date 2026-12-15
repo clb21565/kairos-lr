@@ -101,7 +101,7 @@ def group(sketches, names, containment, max_postings, max_group):
     return groups, edges
 
 
-def greedy_cover(sketches, order, novelty):
+def greedy_cover(sketches, order, novelty, min_sketch=5):
     """Keep a contig when enough of its content is not in the reference yet.
 
     Single linkage asks "is this contig like that one"; transitivity then chains unrelated
@@ -116,7 +116,9 @@ def greedy_cover(sketches, order, novelty):
     index = collections.defaultdict(list)          # hash -> kept contigs carrying it
     for i in order:
         s = sketches[i]
-        if not len(s):
+        if len(s) < min_sketch:
+            # too few hashes to judge: folding on 1-4 of them is a coin toss, and a wrong fold
+            # silently deletes a contig from the reference. Keep it and say how many.
             kept.append(i)
             owner[i] = i
             continue
@@ -204,8 +206,10 @@ def main(argv=None):
                      f"{sum(len(s) for s in sk):,} sketch hashes\n")
     small = [i for i, s in enumerate(sk) if len(s) < a.min_sketch]
     judged = [i for i, s in enumerate(sk) if len(s) >= a.min_sketch]
-    sys.stderr.write(f"{len(small):,} contigs too short to judge at scale {a.scale} "
-                     f"(sketch < {a.min_sketch}); left in groups of their own\n")
+    sys.stderr.write(f"{len(small):,} of {len(names):,} contigs "
+                     f"({len(small) / max(len(names), 1):.0%}) are too short to judge at scale "
+                     f"{a.scale} (sketch < {a.min_sketch}) and are kept as they are. A finer "
+                     f"--scale judges more of them; collapse is only measured over the rest.\n")
 
     par = a.novelty if a.method == "greedy" else a.containment
     thresholds = [float(x) for x in str(par).split(",") if x.strip()]
@@ -226,7 +230,7 @@ def main(argv=None):
     for t in thresholds:
         if a.method == "greedy":
             order = sorted(range(len(names)), key=lambda i: -lens[i])
-            _, owner = greedy_cover(sk, order, t)
+            _, owner = greedy_cover(sk, order, t, a.min_sketch)
             before = sum(1 for i, o in owner.items() if o == i)
             added = junction_topup(jl, names, owner, lens, name_to_i) if jl is not None else 0
             rep_of = {names[i]: names[owner[i]] for i in range(len(names))}
