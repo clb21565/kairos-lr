@@ -183,3 +183,66 @@ def test_end_to_end_on_mmseqs_layout(tmp_path):
     df = pd.read_csv(out, sep="\t")
     assert df.loc[0, "consensus_rank"] == "domain"        # Pseudomonadota vs Bacillota
     assert df.loc[0, "n_assigned"] == 2
+
+
+def test_depth_counts_named_ranks():
+    assert hc.depth(hc.parse_lineage("d_Bacteria")) == 1
+    assert hc.depth(hc.parse_lineage(BACT)) == 6                 # species is empty in BACT
+
+
+def test_a_shallow_candidate_no_longer_caps_the_informative_consensus(tmp_path):
+    """One domain-only phage contig should not drag twenty agreeing hosts back to domain."""
+    loci, tax = _write(
+        tmp_path,
+        [dict(junction_class="J1", contig="a", pos=1, strand="+"),
+         dict(junction_class="J1", contig="b", pos=2, strand="+"),
+         dict(junction_class="J1", contig="phage", pos=3, strand="+")],
+        [("a", BACT), ("b", OTHER), ("phage", "d_Bacteria")])
+    out = tmp_path / "out.tsv"
+    hc.main(["--loci", str(loci), "--taxonomy", str(tax), "--out", str(out)])
+    r = pd.read_csv(out, sep="\t").iloc[0]
+    assert r.consensus_rank == "domain"                          # the strict rule, unchanged
+    assert r.consensus_rank_informative == "class"               # a and b agree on Polyangia
+    assert r.n_informative == 2 and r.n_shallow == 1
+
+
+def test_informative_consensus_still_reports_real_disagreement(tmp_path):
+    """Setting shallow candidates aside must not manufacture agreement between deep ones."""
+    loci, tax = _write(
+        tmp_path,
+        [dict(junction_class="J1", contig="a", pos=1, strand="+"),
+         dict(junction_class="J1", contig="far", pos=2, strand="+"),
+         dict(junction_class="J1", contig="phage", pos=3, strand="+")],
+        [("a", BACT), ("far", FAR), ("phage", "d_Bacteria")])
+    out = tmp_path / "out.tsv"
+    hc.main(["--loci", str(loci), "--taxonomy", str(tax), "--out", str(out)])
+    r = pd.read_csv(out, sep="\t").iloc[0]
+    assert r.consensus_rank_informative == "domain"              # Myxococcota vs Pseudomonadota
+    assert r.n_informative == 2
+
+
+def test_informative_rank_is_adjustable(tmp_path):
+    loci, tax = _write(
+        tmp_path,
+        [dict(junction_class="J1", contig="a", pos=1, strand="+"),
+         dict(junction_class="J1", contig="b", pos=2, strand="+"),
+         dict(junction_class="J1", contig="shallow", pos=3, strand="+")],
+        [("a", BACT), ("b", OTHER), ("shallow", "d_Bacteria;p_Myxococcota;c_Polyangia")])
+    out = tmp_path / "out.tsv"
+    hc.main(["--loci", str(loci), "--taxonomy", str(tax), "--out", str(out),
+             "--informative-rank", "order"])
+    r = pd.read_csv(out, sep="\t").iloc[0]
+    assert r.n_shallow == 1 and r.n_informative == 2
+    assert r.consensus_rank_informative == "class"
+
+
+def test_class_with_no_informative_candidate_reports_none(tmp_path):
+    loci, tax = _write(
+        tmp_path,
+        [dict(junction_class="J1", contig="phage", pos=1, strand="+")],
+        [("phage", "d_Bacteria")])
+    out = tmp_path / "out.tsv"
+    hc.main(["--loci", str(loci), "--taxonomy", str(tax), "--out", str(out)])
+    r = pd.read_csv(out, sep="\t").iloc[0]
+    assert r.consensus_rank == "domain" and pd.isna(r.consensus_rank_informative)
+    assert r.n_informative == 0 and r.n_shallow == 1

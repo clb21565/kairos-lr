@@ -53,6 +53,11 @@ def looks_like_lineage(v):
     return isinstance(v, str) and RANK_RE.match(v.split(";")[0].strip()) is not None
 
 
+def depth(lin):
+    """How many ranks a lineage names, counting from domain."""
+    return sum(1 for r in RANKS if lin.get(r))
+
+
 def consensus(lineages):
     """Deepest rank on which every lineage agrees -> (rank, name, rank index) or (None, '', -1).
 
@@ -93,10 +98,11 @@ def load_taxonomy(path):
     return {r: parse_lineage(l) for r, l in zip(df[name_col], df[lin_col])}
 
 
-def summarise(out):
-    lines = [f"{len(out)} shared junction classes"]
+def summarise(out, col="consensus_rank", label=""):
+    lines = [f"{len(out)} shared junction classes{label}"]
     if not len(out):
         return "\n".join(lines)
+    out = out.rename(columns={col: "consensus_rank"})
     resolved = out[out.consensus_rank.notna()]
     lines.append(f"  {len(resolved)} ({len(resolved) / len(out):.1%}) agree on some rank")
     for rank in RANKS:
@@ -114,6 +120,9 @@ def main(argv=None):
     ap.add_argument("--loci", required=True, help="junction_loci.tsv from junction_classes")
     ap.add_argument("--taxonomy", required=True, help="contig -> GTDB lineage")
     ap.add_argument("--classes", default="", help="junction_classes.tsv, to carry status through")
+    ap.add_argument("--informative-rank", choices=RANKS, default="phylum",
+                    help="a candidate classified no deeper than this is set aside for the "
+                         "second consensus, rather than capping every other candidate")
     ap.add_argument("--min-assigned", type=int, default=1,
                     help="classes with fewer classified candidates report no rank")
     ap.add_argument("--out", required=True)
@@ -131,17 +140,36 @@ def main(argv=None):
             rank, name, _ = consensus(assigned)
         else:
             rank, name = None, ""
+        # a candidate classified no deeper than --informative-rank says nothing about the ranks
+        # below it, yet under the rule above it holds every other candidate back to its own
+        # depth. Setting those aside asks the different question: among candidates that were
+        # classified deeply enough to disagree, do they?
+        need = RANKS.index(a.informative_rank) + 1
+        deep = [l for l in assigned if depth(l) >= need]
+        if len(deep) >= a.min_assigned:
+            irank, iname, _ = consensus(deep)
+        else:
+            irank, iname = None, ""
         rows.append({"junction_class": cid, "n_contigs": len(contigs),
                      "n_assigned": len(assigned), "n_unassigned": len(contigs) - len(assigned),
-                     "consensus_rank": rank, "consensus_taxon": name})
+                     "consensus_rank": rank, "consensus_taxon": name,
+                     "n_informative": len(deep), "n_shallow": len(assigned) - len(deep),
+                     "consensus_rank_informative": irank, "consensus_taxon_informative": iname})
     out = pd.DataFrame(rows, columns=["junction_class", "n_contigs", "n_assigned",
-                                      "n_unassigned", "consensus_rank", "consensus_taxon"])
+                                      "n_unassigned", "consensus_rank", "consensus_taxon",
+                                      "n_informative", "n_shallow",
+                                      "consensus_rank_informative", "consensus_taxon_informative"])
     if a.classes:
         cl = pd.read_csv(a.classes, sep="\t")
         keep = [c for c in ("junction_class", "status", "n_loci", "n_bps") if c in cl.columns]
         out = out.merge(cl[keep].drop_duplicates("junction_class"), on="junction_class", how="left")
     out.to_csv(a.out, sep="\t", index=False)
     print(summarise(out), file=sys.stderr)
+    print("\nsetting aside candidates classified no deeper than "
+          f"{a.informative_rank} ({int(out.n_shallow.sum()):,} of "
+          f"{int(out.n_assigned.sum()):,} candidate slots):", file=sys.stderr)
+    print(summarise(out.drop(columns=["consensus_rank"]), "consensus_rank_informative",
+                    ", by their informative candidates"), file=sys.stderr)
     return 0
 
 
