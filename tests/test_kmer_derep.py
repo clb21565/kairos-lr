@@ -261,3 +261,40 @@ def test_greedy_keeps_a_contig_too_short_to_judge():
     assert owner[1] == 1 and sorted(kept) == [0, 1]
     kept, owner = kd.greedy_cover([full, tiny], [0, 1], 0.2, min_sketch=1)
     assert owner[1] == 0                             # judged, and folded, when allowed
+
+
+def test_writes_a_dereplicated_catalogue_and_a_clusters_table(tmp_path):
+    """Drop-in for the mmseqs step: same two outputs, same layout."""
+    rng = random.Random(17)
+    g = seq(40000, rng)
+    recs = [("long", g[:25000]), ("inside", g[:12000]), ("other", seq(15000, rng))]
+    fa, names = _catalogue(tmp_path, recs)
+    out_fa, out_cl = tmp_path / "rep_seq.fasta", tmp_path / "clusters.tsv"
+    kd.main(["--catalogue", str(fa), "--all", "--out-fasta", str(out_fa),
+             "--out-clusters", str(out_cl), "--novelty", "0.2"])
+    kept = [l[1:].strip() for l in open(out_fa) if l.startswith(">")]
+    assert sorted(kept) == ["long", "other"]            # the contained one is folded
+    cl = pd.read_csv(out_cl, sep="\t", header=None, names=["rep", "member"])
+    assert len(cl) == 3                                  # every contig appears exactly once
+    assert cl[cl.member == "inside"].rep.iloc[0] == "long"
+    assert set(cl[cl.rep == cl.member].rep) == {"long", "other"}
+
+
+def test_a_contig_only_70_percent_contained_is_kept(tmp_path):
+    """mmseqs -c 0.6 removes it and its remaining 30% leaves the catalogue; greedy keeps it."""
+    rng = random.Random(18)
+    g = seq(40000, rng)
+    # the member is 15 kb, 10.5 kb of it inside the longer rep and 4.5 kb past its end:
+    # 70% coverage, so mmseqs -c 0.6 drops it and that 4.5 kb leaves the catalogue
+    recs = [("rep", g[:21000]), ("member", g[10500:25500])]
+    fa, _ = _catalogue(tmp_path, recs)
+    out_fa = tmp_path / "rep_seq.fasta"
+    kd.main(["--catalogue", str(fa), "--all", "--out-fasta", str(out_fa), "--novelty", "0.2"])
+    assert sorted(l[1:].strip() for l in open(out_fa) if l.startswith(">")) == ["member", "rep"]
+
+
+def test_at_least_one_output_is_required(tmp_path):
+    rng = random.Random(19)
+    fa, _ = _catalogue(tmp_path, [("a", seq(4000, rng))])
+    with pytest.raises(SystemExit):
+        kd.main(["--catalogue", str(fa), "--all"])

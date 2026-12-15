@@ -95,7 +95,9 @@ Edit `config/config.yaml`. The essentials:
 |---|---|
 | `catalogue` | catalogue FASTA |
 | `samples` | sample sheet (empty: detect only) |
-| `derep.enabled`, `derep.min_seq_id`, `derep.coverage`, `derep.cov_mode`, `derep.method` | optional whole-contig dereplication before detect (mmseqs; defaults = original kairos: 0.99 identity, 0.6 coverage of the shorter contig). `results/detect/<name>.derep/clusters.tsv` maps input contigs to representatives |
+| `derep.enabled`, `derep.tool` | optional whole-contig dereplication before detect. `results/detect/<name>.derep/clusters.tsv` maps input contigs to representatives either way |
+| `derep.min_seq_id`, `derep.coverage`, `derep.cov_mode`, `derep.method` | `tool: mmseqs` (default): one contig contained in another; defaults = original kairos (0.99 identity, 0.6 coverage of the shorter contig). Below `coverage: 1.0` a removed contig can take sequence of its own out of the catalogue before detect runs -- `tools/derep_loss.py` measures how much |
+| `derep.k`, `derep.scale`, `derep.novelty` | `tool: kmer`: keep a contig when `novelty` of its content is not in the reference yet. Folds the contained case too, and merges the mutually overlapping copies containment cannot reach (on the SBR catalogue mmseqs merged 1 of 42,972 event-bearing contigs). Single threaded |
 | `call_dir` | output folder of the call stage (default `results/call`); a second sample set on the same catalogue can use its own and reuse detect |
 | `gtdb_db` | mmseqs-formatted GTDB database (taxonomy, get_hgt, lineage filter). Empty = no taxonomy (toy runs; needs `call.use_taxonomy: false`, `call.lineage_filter: none`) |
 | `features.max_gap`, `features.max_indel` | chaining of alignment pieces into one shared segment |

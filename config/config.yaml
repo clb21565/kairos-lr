@@ -64,10 +64,21 @@ mmseqs_split_memory: ""   # e.g. 2G; passed as --split-memory-limit when set (sm
 # every input contig to its representative. Use a new catalogue_name when switching it on.
 derep:
   enabled: false
+  tool: mmseqs              # mmseqs: one contig contained in another. kmer: one contig adding
+                            # content the reference lacks -- also merges the mutually
+                            # overlapping copies containment cannot reach, and never drops
+                            # sequence it has not already seen elsewhere.
+  # mmseqs
   method: easy-cluster      # or easy-linclust
   min_seq_id: 0.99
-  coverage: 0.6             # -c
+  coverage: 0.6             # -c. Below 1.0 a removed contig can keep sequence of its own that
+                            # then leaves the catalogue before detect runs; tools/derep_loss.py
+                            # measures how much.
   cov_mode: 1               # 1: coverage of the shorter (member) contig, as original kairos
+  # kmer
+  k: 31
+  scale: 50                 # one k-mer in this many is sketched; finer judges shorter contigs
+  novelty: 0.1              # keep a contig when this fraction of its content is new
 
 
 # ── HGT region detection ─────────────────────────────────────────────────────

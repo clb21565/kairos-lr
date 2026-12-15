@@ -21,10 +21,14 @@ properties:
     type: object
     properties:
       enabled:    {type: boolean, default: false}
+      tool:       {type: string, enum: [mmseqs, kmer], default: mmseqs}
       method:     {type: string, enum: [easy-cluster, easy-linclust], default: easy-cluster}
       min_seq_id: {type: number, minimum: 0, maximum: 1, default: 0.99}
       coverage:   {type: number, minimum: 0, maximum: 1, default: 0.6}
       cov_mode:   {type: integer, enum: [0, 1, 2, 3, 4, 5], default: 1}
+      k:          {type: integer, minimum: 4, maximum: 32, default: 31}
+      scale:      {type: integer, minimum: 1, default: 50}
+      novelty:    {type: number, minimum: 0, maximum: 1, default: 0.1}
   minlen:          {type: integer, minimum: 0, default: 1000}
   min_contig_orfs: {type: integer, minimum: 1, default: 3}
   merge_distance:  {type: integer, minimum: 0, default: 1000}

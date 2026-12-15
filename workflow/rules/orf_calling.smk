@@ -16,6 +16,42 @@
 # clusters.tsv (representative, member) maps every input contig to the contig it became.
 DEREP = config.get("derep", {}) or {}
 
+if DEREP.get("tool", "mmseqs") == "kmer":
+    ruleorder: derep_catalogue_kmer > derep_catalogue
+else:
+    ruleorder: derep_catalogue > derep_catalogue_kmer
+
+# derep.tool picks how redundancy is judged.
+#   mmseqs (default): one sequence contained in another. Cheap, and on a multi-sample
+#     catalogue it removes short contigs that sit inside longer ones. At the default
+#     coverage 0.6 a removed contig may keep up to 40% of itself outside its
+#     representative, and that part leaves the catalogue before detect runs, so a
+#     junction in it is never looked for. tools/derep_loss.py measures how much.
+#   kmer: keep a contig when at least derep.novelty of its content is not in the
+#     reference yet. Folds the contained case too, and also merges the mutually
+#     overlapping contigs that containment structurally cannot reach -- on the SBR
+#     catalogue mmseqs merged 1 of 42,972 event-bearing contigs. Slower, single
+#     threaded, and it never drops sequence it has not already seen elsewhere.
+rule derep_catalogue_kmer:
+    input:
+        CATALOGUE
+    output:
+        fa=f"{DET}.derep/rep_seq.fasta",
+        clusters=f"{DET}.derep/clusters.tsv"
+    params:
+        k=DEREP.get("k", 31),
+        scale=DEREP.get("scale", 50),
+        novelty=DEREP.get("novelty", 0.1)
+    conda:
+        "../envs/python.yaml"
+    shell:
+        """
+        python tools/kmer_derep.py --catalogue {input} --all -k {params.k} \
+            --scale {params.scale} --novelty {params.novelty} \
+            --out-fasta {output.fa} --out-clusters {output.clusters}
+        """
+
+
 rule derep_catalogue:
     input:
         CATALOGUE

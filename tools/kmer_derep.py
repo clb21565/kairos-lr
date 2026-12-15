@@ -186,7 +186,11 @@ def main(argv=None):
     ap.add_argument("--junction-loci", default="", help="measure what one representative would lose")
     ap.add_argument("--clusters", default="", help="existing derep clusters.tsv, to compare with")
     ap.add_argument("--progress", type=int, default=200_000)
-    ap.add_argument("--out-groups", required=True)
+    ap.add_argument("--out-groups", default="")
+    ap.add_argument("--out-fasta", default="",
+                    help="the kept contigs, as a dereplicated catalogue")
+    ap.add_argument("--out-clusters", default="",
+                    help="representative<TAB>member for every contig, mmseqs cluster.tsv layout")
     a = ap.parse_args(argv)
 
     if bool(a.contigs) == bool(a.all):
@@ -266,7 +270,29 @@ def main(argv=None):
                          group_size=size[rep_of[n]], kept=int(rep_of[n] == n)))
     out = pd.DataFrame(rows)
     out["group"] = out["representative"]
-    out.to_csv(a.out_groups, sep="\t", index=False)
+    if not (a.out_groups or a.out_fasta or a.out_clusters):
+        sys.exit("give at least one of --out-groups, --out-fasta, --out-clusters")
+
+    if a.out_clusters:
+        with open(a.out_clusters, "w") as fh:
+            for n in names:                      # the representative's own row first, as mmseqs writes it
+                if rep_of[n] == n:
+                    fh.write(f"{n}\t{n}\n")
+            for n in names:
+                if rep_of[n] != n:
+                    fh.write(f"{rep_of[n]}\t{n}\n")
+
+    if a.out_fasta:
+        keep = {n for n in names if rep_of[n] == n}
+        written = 0
+        with open(a.out_fasta, "w") as fh:
+            for name, seq in fasta(a.catalogue):
+                if name in keep:
+                    fh.write(f">{name}\n{seq.decode()}\n")
+                    written += 1
+        sys.stderr.write(f"wrote {written:,} contigs to {a.out_fasta}\n")
+    if a.out_groups:
+        out.to_csv(a.out_groups, sep="\t", index=False)
 
     sizes = out.groupby("group").size()
     print(f"\n{len(out):,} contigs -> {len(sizes):,} kept "
