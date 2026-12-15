@@ -129,3 +129,32 @@ def test_junction_loss_is_reported(tmp_path, capsys):
              "--junction-loci", str(jl)])
     err = capsys.readouterr().err
     assert "2 classes on these contigs" in err and "leaves 1" in err
+
+
+def test_sweep_reports_a_row_per_threshold(tmp_path, capsys):
+    """One pass over the catalogue, several thresholds: the trade-off curve in one run."""
+    rng = random.Random(8)
+    g = seq(40000, rng)
+    recs = [("a", g[:20000]), ("b", g[10000:30000]), ("c", seq(15000, rng))]
+    fa, names = _catalogue(tmp_path, recs)
+    out = tmp_path / "groups.tsv"
+    kd.main(["--catalogue", str(fa), "--contigs", str(names), "--out-groups", str(out),
+             "--containment", "0.4,0.8"])
+    err = capsys.readouterr().err
+    assert "containment" in err and "0.40" in err and "0.80" in err
+    # loose joins the overlapping pair, strict does not
+    assert "2" in err and "3" in err
+
+
+def test_write_at_chooses_which_threshold_is_written(tmp_path):
+    rng = random.Random(9)
+    g = seq(40000, rng)
+    recs = [("a", g[:20000]), ("b", g[10000:30000])]
+    fa, names = _catalogue(tmp_path, recs)
+    out = tmp_path / "groups.tsv"
+    kd.main(["--catalogue", str(fa), "--contigs", str(names), "--out-groups", str(out),
+             "--containment", "0.4,0.9", "--write-at", "0.9"])
+    assert pd.read_csv(out, sep="\t")["group"].nunique() == 2      # strict: kept apart
+    kd.main(["--catalogue", str(fa), "--contigs", str(names), "--out-groups", str(out),
+             "--containment", "0.4,0.9", "--write-at", "0.4"])
+    assert pd.read_csv(out, sep="\t")["group"].nunique() == 1      # loose: merged

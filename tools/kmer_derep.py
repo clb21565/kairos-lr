@@ -107,8 +107,11 @@ def main(argv=None):
     ap.add_argument("--contigs", required=True, help="one contig name per line")
     ap.add_argument("-k", type=int, default=31)
     ap.add_argument("--scale", type=int, default=50, help="keep 1 k-mer in this many")
-    ap.add_argument("--containment", type=float, default=0.8,
-                    help="shared fraction of the smaller sketch that joins two contigs")
+    ap.add_argument("--containment", default="0.8",
+                    help="shared fraction of the smaller sketch that joins two contigs; a "
+                         "comma-separated list sweeps them in one pass over the catalogue")
+    ap.add_argument("--write-at", type=float, default=0.0,
+                    help="which swept threshold --out-groups holds (default: the first)")
     ap.add_argument("--min-sketch", type=int, default=5,
                     help="contigs with a smaller sketch are left alone: too short to judge")
     ap.add_argument("--max-postings", type=int, default=200)
@@ -134,8 +137,42 @@ def main(argv=None):
     sys.stderr.write(f"{len(small):,} contigs too short to judge at scale {a.scale} "
                      f"(sketch < {a.min_sketch}); left in groups of their own\n")
 
+    thresholds = [float(x) for x in str(a.containment).split(",") if x.strip()]
+    write_at = a.write_at or thresholds[0]
     sub = [sk[i] for i in judged]
-    groups, edges = group(sub, judged, a.containment, a.max_postings, a.max_group)
+
+    jl = None
+    if a.junction_loci:
+        jl = pd.read_csv(a.junction_loci, sep="\t", dtype=str)
+        jl = jl[jl["contig"].isin(set(names))]
+
+    if len(thresholds) > 1:
+        print(f"\n{'containment':>11} {'groups':>9} {'collapse':>9} {'largest':>8} "
+              + (f"{'junctions kept':>15}" if jl is not None else ""), file=sys.stderr)
+    chosen = None
+    for t in thresholds:
+        groups_t, edges_t = group(sub, judged, t, a.max_postings, a.max_group)
+        n_groups = len(groups_t) + len(small)
+        rep_of = {}
+        for members in groups_t.values():
+            idx = [judged[m] for m in members]
+            rep = names[max(idx, key=lambda i: lens[i])]
+            for i in idx:
+                rep_of[names[i]] = rep
+        for i in small:
+            rep_of[names[i]] = names[i]
+        if t == write_at or chosen is None:
+            chosen = (groups_t, edges_t)
+        if len(thresholds) > 1:
+            big = max((len(v) for v in groups_t.values()), default=1)
+            jtxt = ""
+            if jl is not None:
+                tot = jl["junction_class"].nunique()
+                kpt = jl[jl["contig"].map(rep_of) == jl["contig"]]["junction_class"].nunique()
+                jtxt = f"{kpt / max(tot, 1):>14.1%}"
+            print(f"{t:>11.2f} {n_groups:>9,} {len(names) / max(n_groups, 1):>8.2f}x "
+                  f"{big:>8,} {jtxt}", file=sys.stderr)
+    groups, edges = chosen
     rows, gid = [], 0
     for members in groups.values():
         gid += 1
@@ -167,9 +204,7 @@ def main(argv=None):
         print(f"\nexisting derep over the same contigs: {here['rep'].nunique():,} clusters for "
               f"{len(here):,} members ({len(here) / max(here['rep'].nunique(), 1):.2f}x)", file=sys.stderr)
 
-    if a.junction_loci:
-        jl = pd.read_csv(a.junction_loci, sep="\t", dtype=str)
-        jl = jl[jl["contig"].isin(set(out["contig"]))]
+    if jl is not None:
         rep_of = dict(zip(out["contig"], out["representative"]))
         total = jl["junction_class"].nunique()
         kept = jl[jl["contig"].map(rep_of) == jl["contig"]]["junction_class"].nunique()
