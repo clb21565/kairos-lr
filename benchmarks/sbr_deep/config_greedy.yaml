@@ -1,0 +1,36 @@
+# Layer on top of benchmarks/sbr_deep/config.yaml: run the whole thing on the greedily
+# dereplicated catalogue, the one benchmarks/sbr_deep/derep_remap.sh built and measured.
+#
+# Why. mmseqs containment merged 1 of the 42,972 event-bearing contigs, because copies of one
+# organism assembled from different samples overlap each other without either containing the
+# other. Greedy coverage (tools/kmer_derep.py, "keep a contig when enough of its content is new")
+# reaches that case: of the 28 mphA pair-list contigs it folded 13, five of them into
+# 875_PPQYX0519D_HS alone.
+#
+# What the one-sample remap measured, on DEEP_2020-03-20_ML:
+#   875_PPQYX0519D_HS  depth 1.66 -> 5.82, credited (MAPQ >= 20) 0.31 -> 1.32, breadth 45% -> 89%
+#   443_KMWIQ0712K     depth 1.07 -> 4.96, credited 0.23 -> 1.35, breadth 38% -> 80%
+#   456_RBHSA3360N     depth 0.95 -> 3.96, credited 0.23 -> 0.94, breadth 30% -> 79%
+# Median credited depth across the 13 rose 2.6x, and breadth roughly doubled for the contigs
+# that absorbed copies. 875_PPQYX0519D_HS was contig_state not_detected in all four deep
+# observations; at 89% breadth it should not be, and that was the binding constraint on the
+# Myxococcota partner segments.
+#
+# This re-runs detect (prodigal, ORF clustering, derep-detect, regions, features, taxonomy) as
+# well as assess and call, because the catalogue itself is different. Detect is the expensive
+# part, not the mapping.
+#
+#   EXTRA_CONFIG="benchmarks/sbr_deep/config.yaml benchmarks/sbr_deep/config_greedy.yaml" \
+#     sbatch slurm/kairos_driver.sbatch detect assess call
+#
+# Build the catalogue first if derep_remap.sh has not:
+#   python tools/kmer_derep.py --catalogue results/detect/sbr_derep.fa --all --novelty 0.2 \
+#       --out-fasta results/derep_remap/greedy_n0.2.fa \
+#       --out-clusters results/derep_remap/clusters.tsv
+# clusters.tsv maps every contig of the mmseqs catalogue to the one it became, so
+# compare_pairs.py --clusters still resolves the Brown pairs.
+catalogue: results/derep_remap/greedy_n0.2.fa
+catalogue_name: sbr_greedy
+call_dir: results/call_deep_greedy
+derep:
+  enabled: false
