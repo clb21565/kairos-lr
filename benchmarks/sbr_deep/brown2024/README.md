@@ -18,3 +18,30 @@ situ counts per phylum pair (within-phylum included), Fig. 7D the mphA contig's 
 
 Follow them through kairos-lr with `tools/compare_pairs.py`, and draw read recruitment at the
 breakpoints of chosen events with `tools/breakpoint_view.py` (see the docstrings).
+
+## Why the mphA recipients are never detected (`mpha_kmer_redundancy.tsv`)
+
+`tools/kmer_redundancy.py` on the prebuilt catalogue (Zenodo 24932344), canonical 31-mers,
+150 bp windows, for the 28 contigs of the mphA pairs:
+
+    python tools/kmer_redundancy.py --catalogue SBRs_prebuilt_catalogue.fasta.gz \
+        --contigs mpha_contigs.txt --out-contigs mpha_kmer_redundancy.tsv \
+        --out-matrix mpha_kmer_containment.tsv
+
+The predicted **donor** `146_TBBIJ6883B_HS` is unique: 9.4% of its 31-mers occur on another
+catalogue contig (that 9.4% is the 2.2 kb shared element itself), the median 31-mer is on one
+contig only, and 8.7% of its windows have no unique anchor. It is detected in every deep sample
+(depth 80-115, breadth >= 0.99).
+
+The predicted **recipients** (Myxococcota/Polyangia) are not: 83-99.6% of their 31-mers occur on
+other contigs, each on a median of 13-124 of them, and 48-99.6% of their 150 bp windows contain
+no unique 31-mer at all. A read from such a window cannot be placed on one contig rather than its
+copies, so it is tied (MAPQ 0), dropped by the MAPQ filter in `count_features`, and the contig's
+own depth and breadth stay near zero: `contig_state` is `not_detected` however abundant the
+organism is. `875_PPQYX0519D_HS` (98.3% shared, median 60 contigs per 31-mer, 90.6% of windows
+without an anchor) is the clearest case.
+
+Donor and recipients come from the same samples, reads and run, so this is a controlled
+comparison: non-detection here is mappability, not absence. Dereplication at the original kairos
+settings (0.99, -c 0.6, --cov-mode 1) keeps all 28 apart, because they overlap each other
+without being contained; k-mer containment between them reaches only 0.91.
