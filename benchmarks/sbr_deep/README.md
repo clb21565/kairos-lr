@@ -57,3 +57,14 @@ share a flagged junction, with their segments, states, lineage and events with t
         --call-dir results/call_deep_derep --fasta results/detect/sbr_derep.fa \
         --taxonomy results/detect/sbr_derep.assignRes2.tsv --anchor 146_TBBIJ6883B_HS \
         --out results/call_deep_derep/junction_kmers/shared_partners.tsv
+
+## One summary of a run (`tools/call_report.py`)
+
+Junction-class status, the state table (including the rows whose junction is shared and the
+rows where the class count beats the segment's own reads), state changes against an earlier
+run, every `insitu_*` file with its reasons and tiers, and the Brown et al. pairs:
+
+    python tools/call_report.py --call-dir results/call_deep_derep \
+        --features results/detect/sbr_derep.features \
+        --compare results/call_deep_derep_preclass \
+        --pairs results/call_deep_derep/brown2024_pairs.tsv > report.txt
