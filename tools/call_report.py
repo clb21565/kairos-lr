@@ -97,7 +97,8 @@ def main(argv=None):
     tot = helped = shared_rows = shared_present = 0
     by_shared = {s: 0 for s in STATES}
     for ch, _ in read_states(st_path, args.chunksize,
-                             ["segment_id", "state", "n_span", "n_span_own", "junction_loci"]):
+                             ["segment_id", "state", "n_span", "n_span_own", "n_span_class",
+                              "junction_loci"]):
         tot += len(ch)
         for k, v in ch["state"].value_counts().items():
             counts[k] = counts.get(k, 0) + int(v)
@@ -106,8 +107,11 @@ def main(argv=None):
             shared_rows += int(m.sum())
             for k, v in ch.loc[m, "state"].value_counts().items():
                 by_shared[k] = by_shared.get(k, 0) + int(v)
-            if "n_span_own" in ch:
-                helped += int((ch["n_span"] > ch["n_span_own"]).sum())
+            # n_span_class vs n_span_own, not n_span: under pool n_span *is* the class count,
+            # under block_absent it stays the segment's own, so comparing n_span would report
+            # 0.0% for every mode but pool and look like the classes were never counted
+            if "n_span_own" in ch and "n_span_class" in ch:
+                helped += int((ch["n_span_class"] > ch["n_span_own"]).sum())
     section(f"states.tsv: {tot:,} segment x observation rows")
     for s in STATES:
         print(f"   {s}: {pct(counts.get(s, 0), tot)}")
