@@ -10,7 +10,16 @@
 # contig that is really absent has both near zero. The donor 146_TBBIJ6883B_HS is the control:
 # unique, so its two numbers should agree.
 #
-# Run from the repo root:  sbatch benchmarks/sbr_deep/mapq_depth.sh
+# Run from the repo root, with no environment activated:
+#
+#     sbatch benchmarks/sbr_deep/mapq_depth.sh
+#
+# It needs samtools (workflow/envs/align.yaml) and python with pandas (workflow/envs/python.yaml)
+# -- two different envs -- and finds both among the ones snakemake already built under
+# .snakemake/conda, so the pipeline's own versions are used. Either can be overridden:
+# SAMTOOLS=/path/to/samtools PY=/path/to/python. Anything already on PATH is used as a fallback,
+# so an activated env that has them works too. If neither is there, build them once with
+#     snakemake assess --use-conda --conda-create-envs-only -s Snakefile
 set -euo pipefail
 Q=${Q:-20}                                     # assess.min_mapq
 SAMPLES=${SAMPLES:-benchmarks/sbr_deep/samples.tsv}
@@ -18,9 +27,17 @@ CONTIGS=${CONTIGS:-benchmarks/sbr_deep/brown2024/mpha_contigs.txt}
 ASM=${ASM:-results/assess}
 OUT=${OUT:-results/call_deep_derep/mpha_mapq_depth.tsv}
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/mapq_depth.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
-PY=$(for e in .snakemake/conda/*/; do [ -x "$e/bin/python" ] && "$e/bin/python" -c 'import pandas' 2>/dev/null \
-     && echo "$e/bin/python" && break; done)
-[ -n "$PY" ] || { echo "no conda env with pandas under .snakemake/conda" >&2; exit 1; }
+# python with pandas, and samtools: usually in two different .snakemake/conda envs
+PY=${PY:-$(for e in .snakemake/conda/*/; do [ -x "$e/bin/python" ] && "$e/bin/python" -c 'import pandas' 2>/dev/null \
+     && echo "$e/bin/python" && break; done)}
+[ -n "${PY:-}" ] || PY=$(command -v python3 || true)
+[ -n "$PY" ] && "$PY" -c 'import pandas' 2>/dev/null || {
+    echo "no python with pandas: build workflow/envs/python.yaml or set PY=" >&2; exit 1; }
+SAMTOOLS=${SAMTOOLS:-$(for e in .snakemake/conda/*/; do [ -x "$e/bin/samtools" ] \
+     && echo "$e/bin/samtools" && break; done)}
+[ -n "${SAMTOOLS:-}" ] || SAMTOOLS=$(command -v samtools || true)
+[ -n "$SAMTOOLS" ] || { echo "no samtools: build workflow/envs/align.yaml or set SAMTOOLS=" >&2; exit 1; }
+echo "samtools: $SAMTOOLS" >&2; echo "python:   $PY" >&2
 mkdir -p "$(dirname "$OUT")"
 REGIONS=$(tr '\n' ' ' < "$CONTIGS")
 
@@ -29,12 +46,12 @@ printf 'sample\tcontig\tnumreads_q0\tmeandepth_q0\tbreadth_q0\tnumreads_q%s\tmea
 while IFS=$'\t' read -r s _; do
   bam="$ASM/$s/$s.bam"
   [ -s "$bam" ] || { echo "missing $bam, skipping" >&2; continue; }
-  [ -s "$bam.bai" ] || [ -s "${bam%.bam}.bai" ] || samtools index -@ 4 "$bam"
+  [ -s "$bam.bai" ] || [ -s "${bam%.bam}.bai" ] || "$SAMTOOLS" index -@ 4 "$bam"
   # pull the 28 contigs out once (index seeks), then measure the small BAM twice
-  samtools view -@ 4 -b -o "$TMP/sub.bam" "$bam" $REGIONS
-  samtools index "$TMP/sub.bam"
+  "$SAMTOOLS" view -@ 4 -b -o "$TMP/sub.bam" "$bam" $REGIONS
+  "$SAMTOOLS" index "$TMP/sub.bam"
   for q in 0 "$Q"; do
-    samtools coverage -q "$q" -Q 0 "$TMP/sub.bam" > "$TMP/cov.$q.tsv"
+    "$SAMTOOLS" coverage -q "$q" -Q 0 "$TMP/sub.bam" > "$TMP/cov.$q.tsv"
   done
   # coverage columns: rname startpos endpos numreads covbases coverage meandepth ...
   $PY - "$s" "$TMP/cov.0.tsv" "$TMP/cov.$Q.tsv" "$CONTIGS" >> "$TMP/all.tsv" <<'PYEOF'
