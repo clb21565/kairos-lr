@@ -308,10 +308,28 @@ What a shared junction's class count may do is `call.shared_junction`:
 With junction classes, every event reports `recipient_junction_contigs` /
 `donor_junction_contigs` (other contigs carrying a junction of that side's segment),
 `*_junction_repeat` and, with taxonomy, `*_junction_discordant` (those of them whose lineage is
-discordant with the side's own contig). `call.ambiguous_host: exclude` (default) removes events
-whose recipient junction is carried by a discordant lineage or is a repeat: the reads cannot
-place the transfer in one host. Shared only within one lineage (redundant assemblies of the
-same host) is kept.
+discordant with the side's own contig). Shared only within one lineage (redundant assemblies of
+the same host) is never at issue.
+
+`call.ambiguous_host` decides what happens to an event whose recipient junction is carried by a
+discordant lineage or is a repeat, where the reads cannot place the transfer in one contig:
+
+| mode | what it does |
+|------|--------------|
+| `resolve` (default) | name the taxon the candidate hosts agree on, and keep the event when that reaches `call.host_min_rank` (default `p`). Contigs that disagree about which one often agree about what organism; on the SBR deep catalogue 61% of shared junctions agree at phylum or deeper, and only 0.2% of classes have fewer than two classified candidates, so the agreement is between independent contigs rather than a contig with itself |
+| `exclude` | move the event to `insitu_excluded.tsv` with reason `ambiguous_host` |
+| `keep` | call it unchanged |
+
+Under `resolve` every event also carries `recipient_host_candidates` (contigs carrying this
+junction, its own included), `recipient_host_assigned` (how many of those are classified),
+`recipient_host_rank` and `recipient_host_taxon` (the deepest agreed rank and its name, so an
+event resolved at phylum is a weaker claim rather than a failed one), and
+`recipient_host_relation` (that consensus against the donor's lineage: `discordant` is a
+transfer between taxa even when neither contig can be named). A domain-only consensus never
+counts as placed -- almost every contig is Bacteria -- which is why `host_min_rank` starts at
+`p`. Resolution is conditional on the catalogue holding every carrier of the junction;
+`tools/kmer_redundancy.py --sample` measures how far that holds, and `tools/host_consensus.py`
+reports the rank distribution without running a call.
 
 Removed events are written to `insitu_excluded.tsv`, with a `reason` column (`unrefined`,
 `lineage_same`, `lineage_unresolved`, `ambiguous_host`, …).

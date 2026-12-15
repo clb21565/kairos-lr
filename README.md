@@ -110,7 +110,8 @@ Edit `config/config.yaml`. The essentials:
 | `call.lineage_filter` | `discordant` (default), `not_same` or `none`: which events to keep by recipient/donor lineage |
 | `call.unrefined` | `exclude` (default) or `keep`: events whose segment ends were not placed by alignment |
 | `call.shared_junction` | what a junction shared with other catalogue loci may do: `block_absent` (default, the class count only prevents `absent`), `pool` (it also drives `partial`/`present`) or `ignore` |
-| `call.ambiguous_host` | `exclude` (default) or `keep`: events whose recipient junction is also carried by a discordant lineage (or a repeat) |
+| `call.ambiguous_host` | `resolve` (default), `exclude` or `keep`: events whose recipient junction is also carried by a discordant lineage (or a repeat). `resolve` names the taxon the candidate hosts agree on and keeps the event when it reaches `call.host_min_rank` |
+| `call.host_min_rank` | `p` (default): shallowest rank that counts as placing a transfer in a host |
 | `call.seen` | what counts as present in the in situ rules: `present` (strict, default), `partial` (partial counts too) or `window` (original kairos breakpoint-window rule); for comparison runs |
 
 Every key is documented in the file and validated against `workflow/schemas/`.

@@ -64,7 +64,8 @@ rule insitu:
         seen=CALL.get("seen", "present"),
         taxonomy=lambda wc, input: f"--contig-taxonomy {input.taxonomy[0]}" if input.taxonomy else "",
         junctions=lambda wc, input: (f"--junction-classes {input.junctions[0]} --junction-loci {input.junctions[1]}"
-                                     f" --ambiguous-host {CALL.get('ambiguous_host', 'exclude')}"
+                                     f" --ambiguous-host {CALL.get('ambiguous_host', 'resolve')}"
+                                     f" --host-min-rank {CALL.get('host_min_rank', 'p')}"
                                      if input.junctions else "")
     conda:
         "../envs/python.yaml"

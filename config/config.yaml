@@ -161,9 +161,16 @@ call:
                             # make a segment partial or present -- the junction is then shown to be
                             # in the sample but not which contig carries it. ignore: classes are
                             # reported (n_span_class, junction_loci) but change no state
-  ambiguous_host: exclude   # with junction classes: events whose recipient junction is also carried
-                            # by a contig of a discordant lineage (or a repeat) cannot be placed in a
-                            # host. exclude: insitu_excluded.tsv (reason ambiguous_host); keep: call
+  ambiguous_host: resolve   # with junction classes: events whose recipient junction is also carried
+                            # by a contig of a discordant lineage (or a repeat) cannot be placed in
+                            # one contig. resolve (default): name the taxon every candidate host
+                            # agrees on and keep the event when that reaches host_min_rank, in
+                            # recipient_host_rank/_taxon -- contigs that disagree about which one
+                            # often agree about what organism (61% of shared junctions in the SBR
+                            # deep catalogue agree at phylum or deeper). exclude:
+                            # insitu_excluded.tsv (reason ambiguous_host); keep: call unchanged
+  host_min_rank: p          # for resolve: shallowest rank that still places the transfer in a host.
+                            # d is every bacterium, so it never counts as placed
   seen: present             # what counts as present: present (strict, default); partial (partial
                             # counts too); window (original kairos breakpoint-window rule). For
                             # comparison runs; tools/call_funnel.py reports all three.
