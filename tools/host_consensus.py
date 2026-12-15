@@ -20,6 +20,7 @@ agrees trivially, which is why n_unassigned sits next to the rank.
         --out class_hosts.tsv [--classes junction_classes.tsv] [--min-assigned 1]
 """
 import argparse
+import re
 import sys
 
 import pandas as pd
@@ -27,20 +28,29 @@ import pandas as pd
 RANKS = ["domain", "phylum", "class", "order", "family", "genus", "species"]
 PREFIX = {"d": "domain", "p": "phylum", "c": "class", "o": "order",
           "f": "family", "g": "genus", "s": "species"}
+# GTDB writes d__Bacteria, mmseqs taxonomy writes d_Bacteria; accept either
+RANK_RE = re.compile(r"^([dpcofgs])_{1,2}(.*)$")
 
 
 def parse_lineage(s):
-    """'d__Bacteria;p__Myxococcota;...' -> {'domain': 'Bacteria', ...}, empty ranks dropped."""
+    """'d__Bacteria;p__Myxococcota;...' -> {'domain': 'Bacteria', ...}, empty ranks dropped.
+
+    mmseqs truncates the lineage at the rank it could assign, so a short lineage is normal
+    and means "not resolved below here", which consensus() already treats as support ending."""
     out = {}
     if not isinstance(s, str):
         return out
     for part in s.split(";"):
-        part = part.strip()
-        if len(part) > 3 and part[1:3] == "__":
-            rank, name = PREFIX.get(part[0]), part[3:].strip()
-            if rank and name:
+        m = RANK_RE.match(part.strip())
+        if m:
+            rank, name = PREFIX[m.group(1)], m.group(2).strip()
+            if name:
                 out[rank] = name
     return out
+
+
+def looks_like_lineage(v):
+    return isinstance(v, str) and RANK_RE.match(v.split(";")[0].strip()) is not None
 
 
 def consensus(lineages):
@@ -59,16 +69,28 @@ def consensus(lineages):
 
 
 def load_taxonomy(path):
-    """contig -> lineage dict, from a two-column table or GTDB-tk's summary."""
-    df = pd.read_csv(path, sep="\t", dtype=str)
-    cols = {c.lower(): c for c in df.columns}
-    name = cols.get("user_genome") or cols.get("contig") or df.columns[0]
-    lin = cols.get("classification") or cols.get("lineage")
-    if lin is None:
-        lin = df.columns[1] if len(df.columns) > 1 else None
-    if lin is None:
-        sys.exit("taxonomy needs a lineage column")
-    return {r: parse_lineage(l) for r, l in zip(df[name], df[lin])}
+    """contig -> lineage dict.
+
+    Reads a GTDB-tk summary, a plain contig/lineage table, or mmseqs easy-taxonomy's
+    assignRes (no header; contig, taxid, rank, name, counts..., lineage). The lineage
+    column is found by looking at the data rather than by position, because the layout
+    differs between those and a wrong guess reads every row as unclassified -- which
+    looks exactly like a real negative result."""
+    head = pd.read_csv(path, sep="\t", dtype=str, header=None, nrows=200, keep_default_na=False)
+    named = {str(c).lower(): i for i, c in enumerate(head.iloc[0])}
+    has_header = "classification" in named or "lineage" in named or "user_genome" in named
+    df = pd.read_csv(path, sep="\t", dtype=str, header=0 if has_header else None,
+                     keep_default_na=False)
+    body = head.iloc[1:] if has_header else head
+    hits = {i: body[i].map(looks_like_lineage).mean() for i in body.columns}
+    col = max(hits, key=hits.get)
+    if hits[col] == 0:
+        sys.exit(f"no column of {path} looks like a lineage (d__… or d_…;p_…)")
+    name_col = df.columns[0]
+    lin_col = df.columns[col]
+    sys.stderr.write(f"taxonomy: {len(df):,} rows, lineage from column {col + 1}"
+                     f" ({hits[col]:.0%} of sampled rows parse)\n")
+    return {r: parse_lineage(l) for r, l in zip(df[name_col], df[lin_col])}
 
 
 def summarise(out):

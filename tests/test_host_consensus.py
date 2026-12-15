@@ -4,6 +4,7 @@ import os
 import sys
 
 import pandas as pd
+import pytest
 
 _p = os.path.join(os.path.dirname(__file__), "..", "tools", "host_consensus.py")
 _s = importlib.util.spec_from_file_location("host_consensus", _p)
@@ -114,3 +115,71 @@ def test_gtdbtk_column_names_are_accepted(tmp_path):
     out = tmp_path / "out.tsv"
     hc.main(["--loci", str(loci), "--taxonomy", str(tax), "--out", str(out)])
     assert pd.read_csv(out, sep="\t").loc[0, "consensus_taxon"] == "Sorangium"
+
+
+MMSEQS = [
+    ["1628491_coassembly", "2496", "species", "Prevotella copri", "3", "2", "1", "0.960",
+     "d_Bacteria;p_Bacteroidota;c_Bacteroidia;o_Bacteroidales;f_Bacteroidaceae;"
+     "g_Prevotella;s_Prevotella copri"],
+    ["47078_SNUEY9437E_HS", "3", "phylum", "Pseudomonadota", "9", "9", "9", "1.000",
+     "d_Bacteria;p_Pseudomonadota"],
+    ["57423_SNUEY9437E_HS", "257", "order", "Oscillospirales", "9", "9", "2", "0.590",
+     "d_Bacteria;p_Bacillota;c_Clostridia;o_Oscillospirales"],
+]
+
+
+def test_single_underscore_prefixes_are_accepted():
+    """mmseqs writes d_Bacteria, GTDB writes d__Bacteria."""
+    lin = hc.parse_lineage("d_Bacteria;p_Bacteroidota;c_Bacteroidia")
+    assert lin == {"domain": "Bacteria", "phylum": "Bacteroidota", "class": "Bacteroidia"}
+
+
+def test_species_names_with_spaces_survive():
+    lin = hc.parse_lineage("d_Bacteria;s_Prevotella copri")
+    assert lin["species"] == "Prevotella copri"
+
+
+def test_load_taxonomy_reads_headerless_mmseqs_assignres(tmp_path):
+    """The rank word in column 3 must not be mistaken for the lineage."""
+    tax = tmp_path / "assignRes2.tsv"
+    tax.write_text("".join("\t".join(r) + "\n" for r in MMSEQS))
+    got = hc.load_taxonomy(str(tax))
+    assert len(got) == 3                                  # no row eaten as a header
+    assert got["47078_SNUEY9437E_HS"] == {"domain": "Bacteria", "phylum": "Pseudomonadota"}
+    assert got["1628491_coassembly"]["species"] == "Prevotella copri"
+
+
+def test_load_taxonomy_still_reads_a_headed_table(tmp_path):
+    tax = tmp_path / "t.tsv"
+    tax.write_text("user_genome\tclassification\na\t" + BACT + "\n")
+    assert hc.load_taxonomy(str(tax))["a"]["phylum"] == "Myxococcota"
+
+
+def test_load_taxonomy_refuses_a_file_with_no_lineage(tmp_path):
+    tax = tmp_path / "t.tsv"
+    tax.write_text("a\t2496\tspecies\tPrevotella copri\n")
+    with pytest.raises(SystemExit):
+        hc.load_taxonomy(str(tax))
+
+
+def test_unclassified_rows_do_not_fake_agreement(tmp_path):
+    """An empty lineage field is unassigned, not a lineage that agrees with everything."""
+    tax = tmp_path / "t.tsv"
+    tax.write_text("a\t0\tno rank\tunclassified\t0\t0\t0\t0.0\t\n"
+                   + "\t".join(MMSEQS[1]) + "\n")
+    got = hc.load_taxonomy(str(tax))
+    assert got["a"] == {}
+
+
+def test_end_to_end_on_mmseqs_layout(tmp_path):
+    loci = tmp_path / "loci.tsv"
+    pd.DataFrame([dict(junction_class="J1", contig="47078_SNUEY9437E_HS", pos=1, strand="+"),
+                  dict(junction_class="J1", contig="57423_SNUEY9437E_HS", pos=5, strand="+")]
+                 ).to_csv(loci, sep="\t", index=False)
+    tax = tmp_path / "assignRes2.tsv"
+    tax.write_text("".join("\t".join(r) + "\n" for r in MMSEQS))
+    out = tmp_path / "out.tsv"
+    hc.main(["--loci", str(loci), "--taxonomy", str(tax), "--out", str(out)])
+    df = pd.read_csv(out, sep="\t")
+    assert df.loc[0, "consensus_rank"] == "domain"        # Pseudomonadota vs Bacillota
+    assert df.loc[0, "n_assigned"] == 2
