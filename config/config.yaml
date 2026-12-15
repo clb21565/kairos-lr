@@ -167,6 +167,14 @@ call:
                             # of the contig's breakpoint windows have a read (not used in calls)
   alpha: 0.05               # absent if P(fewer than k reads | carried) <= alpha
   absent_fraction: 1.0      # carrier fraction an absent call rules out (1.0 = whole host population)
+  order_by: timepoint       # what puts one observation before another. timepoint: the usual in
+                            # situ question, did this appear over time. compartment: there is no
+                            # time series, so the compartments are the order -- for a paired
+                            # influent/sludge design, with disjoint prior/observed. The claim is
+                            # then where an element came from, a hypothesis, not evidence that it
+                            # moved during an interval.
+  compartment_order: []     # with order_by: compartment, earliest first, e.g. [INF, AS]
+                            # (empty = the prior compartments, then the rest)
   observed_compartments: []    # compartments where recipients are looked for (empty = all), e.g. [INF]
   prior_compartments: []       # compartments that count as having seen a contig (empty = all), e.g. [INF, EFF]
   use_taxonomy: true        # add contig lineages and the discordant rank to in situ events (needs GTDB)

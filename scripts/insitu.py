@@ -85,6 +85,18 @@ def parse_args(argv=None):
     parser.add_argument("--states", required=True, help="states.tsv from detect_state.py")
     parser.add_argument("--segments", required=True, help="segments.tsv from detect_state.py")
     parser.add_argument("--event-segments", required=True, help="event_segments.tsv from detect_state.py")
+    parser.add_argument("--order-by", choices=["timepoint", "compartment"], default="timepoint",
+                        help="what puts one observation before another. timepoint (default): the "
+                             "usual in situ question, did this appear over time. compartment: "
+                             "there is no time series, so the compartments themselves are the "
+                             "order -- did this element arrive in a compartment's organisms "
+                             "having been in another's. Use for a paired influent/sludge design: "
+                             "--order-by compartment --prior INF --observed AS. The claim is then "
+                             "spatial, not temporal: a hypothesis about where an element came "
+                             "from, not evidence that it moved during an interval")
+    parser.add_argument("--compartment-order", default="",
+                        help="with --order-by compartment, the compartments earliest first, "
+                             "comma separated (default: the --prior ones, then the rest)")
     parser.add_argument("--observed", default="",
                         help="comma-separated compartments in which recipients are looked for (default: all)")
     parser.add_argument("--prior", default="",
@@ -390,20 +402,42 @@ def main(argv=None):
         if fs - compartments:
             sys.exit(f"{name}: compartments not in the sample sheet: {', '.join(sorted(fs - compartments))}")
 
+    if args.order_by == "compartment":
+        given = [c for c in args.compartment_order.split(",") if c]
+        unknown = set(given) - compartments
+        if unknown:
+            sys.exit(f"--compartment-order: not in the sample sheet: {', '.join(sorted(unknown))}")
+        rank = given or sorted(prior) + sorted(compartments - prior)
+        if set(rank) & observed & prior:
+            sys.exit("--order-by compartment: a compartment cannot be both prior and observed, "
+                     "or nothing is ever new -- give disjoint --prior and --observed")
+        comp_order = {c: i for i, c in enumerate(rank)}
+        sys.stderr.write("ordering by compartment: "
+                         + " < ".join(rank) + "\n")
+
     rows = []
     for g, gobs in obs.groupby("group"):
-        order = time_order(gobs["timepoint"])
-        gobs = gobs.assign(t=gobs["timepoint"].map(order))
+        if args.order_by == "compartment":
+            order = comp_order
+            key = "compartment"
+        else:
+            order = time_order(gobs["timepoint"])
+            key = "timepoint"
+        gobs = gobs.assign(t=gobs[key].map(order))
         gst = st[st["group"] == g]
-        gst = gst.assign(t=gst["timepoint"].map(order))
+        gst = gst.assign(t=gst[key].map(order))
+        if gst["t"].isna().any() or gobs["t"].isna().any():
+            missing = sorted(set(gobs.loc[gobs["t"].isna(), key]))
+            sys.exit(f"--compartment-order leaves {', '.join(missing)} unordered")
         label = {v: k for k, v in order.items()}
         for r in call_group(g, gst, ev, observed, prior, seg_contig, gobs):
+            r["order_by"] = args.order_by
             r["timepoint"] = label[r.pop("t")]
             r["prev_timepoint"] = label.get(r.pop("prev_t"), "")
             r["donor_last_timepoint"] = label.get(r.pop("donor_last_t"), "")
             rows.append(r)
 
-    cols = ["group", "timepoint", "event_id", "direction", "tier",
+    cols = ["group", "order_by", "timepoint", "event_id", "direction", "tier",
             "recipient_contig", "recipient_segment", "recipient_compartment",
             "recipient_samples", "samples_present", "recipient_reads",
             "recipient_reads_left", "recipient_reads_right", "recipient_contig_breadth",

@@ -88,6 +88,8 @@ properties:
       lineage_filter:     {type: string, enum: [discordant, not_same, none]}
       unrefined:          {type: string, enum: [exclude, keep], default: exclude}
       seen:               {type: string, enum: [present, partial, window], default: present}
+      order_by:          {type: string, enum: [timepoint, compartment], default: timepoint}
+      compartment_order: {type: array, items: {type: string}}
       ambiguous_host:     {type: string, enum: [exclude, keep, resolve], default: resolve}
       host_min_rank:      {type: string, enum: [d, p, c, o, f, g, s], default: p}
       shared_junction:    {type: string, enum: [block_absent, pool, ignore], default: block_absent}

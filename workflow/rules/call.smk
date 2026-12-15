@@ -60,6 +60,9 @@ rule insitu:
     params:
         observed=",".join(CALL["observed_compartments"]),
         prior=",".join(CALL["prior_compartments"]),
+        order_by=CALL.get("order_by", "timepoint"),
+        comp_order=(f"--compartment-order {','.join(CALL['compartment_order'])}"
+                    if CALL.get("compartment_order") else ""),
         unrefined=CALL.get("unrefined", "exclude"),
         seen=CALL.get("seen", "present"),
         taxonomy=lambda wc, input: f"--contig-taxonomy {input.taxonomy[0]}" if input.taxonomy else "",
@@ -74,6 +77,8 @@ rule insitu:
         " --states {input.states}"
         " --segments {input.segments}"
         " --event-segments {input.event_segments}"
+        " --order-by {params.order_by}"
+        " {params.comp_order}"
         " --observed '{params.observed}'"
         " --prior '{params.prior}'"
         " {params.taxonomy}"

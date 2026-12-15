@@ -283,6 +283,19 @@ What a shared junction's class count may do is `call.shared_junction`:
 
 ### `insitu_events.tsv`
 
+- `order_by` says what put one observation before another, and so what the event claims.
+  - `timepoint` (default): the usual in situ question. The recipient's segment was not
+    present earlier and is present now, so something changed during the interval.
+  - `compartment`: there is no time series, and the compartments themselves are the order
+    (`call.compartment_order`, else the `prior` ones then the rest). `timepoint` in the
+    output then holds the compartment the event was called in, and `prev_timepoint` the one
+    it was compared against. Written for a paired influent/sludge design: the element is in
+    the influent on one contig and in the sludge joined to another organism, and not in the
+    influent joined to that organism. **This is a hypothesis about where an element came
+    from, not evidence that it moved during an interval** -- the two communities were
+    sampled once each, so the sludge host may have carried it before the water arrived, or
+    acquired it from something the sampling missed. `prior` and `observed` must be disjoint
+    here, or nothing is ever new.
 - A recipient or donor must be `present` at the timepoints that define the event.
 - `partial` never counts as seen before: a segment that was `partial` earlier can still be
   called new later (it only lowers the tier to B).
