@@ -133,17 +133,29 @@ now = pd.DataFrame({"q0": q0.meandepth, "qN": qN.meandepth,
 now["kept"] = (now.qN / now.q0).where(now.q0 > 0).round(3)
 now.index.name = "contig"
 
+before = None
 try:
-    before = pd.read_csv(sys.argv[3], sep="\t").set_index("contig")
-except OSError as e:
-    print(f"no before table ({e}); reporting the new run alone", file=sys.stderr)
-    before = None
+    before = pd.read_csv(sys.argv[3], sep="\t")
+    before = before.set_index("contig" if "contig" in before.columns else before.columns[0])
+    print(f"baseline {sys.argv[3]}: {len(before)} rows, columns "
+          f"{list(before.columns)}", file=sys.stderr)
+except (OSError, KeyError, ValueError) as e:
+    print(f"no usable baseline ({e}); reporting the new run alone", file=sys.stderr)
 
 if before is not None:
+    # kept is derived, so derive it here too rather than demanding the column
+    if "kept" not in before.columns and {"q0", "qN"} <= set(before.columns):
+        before["kept"] = (before.qN / before.q0).where(before.q0 > 0).round(3)
     cols = [c for c in ("q0", "qN", "kept") if c in before.columns]
+    if not cols:
+        print("baseline has none of q0, qN, kept; reporting the new run alone", file=sys.stderr)
+        before = None
+
+if before is not None:
     out = now.add_suffix("_derep").join(before[cols].add_suffix("_full"), how="outer")
-    out["kept_change"] = (out["kept_derep"] - out["kept_full"]).round(3)
-    out = out.sort_values("kept_full")
+    if "kept_full" in out.columns:
+        out["kept_change"] = (out["kept_derep"] - out["kept_full"]).round(3)
+    out = out.sort_values("kept_full" if "kept_full" in out.columns else "kept_derep")
 else:
     out = now.sort_values("kept")
 out.to_csv(sys.argv[4], sep="\t")
@@ -151,7 +163,7 @@ out.to_csv(sys.argv[4], sep="\t")
 pd.set_option("display.width", 200)
 print(f"\n{sys.argv[5]}, mphA contigs: full reference vs dereplicated", file=sys.stderr)
 print(out.round(3).to_string(), file=sys.stderr)
-if before is not None and "kept_change" in out:
+if "kept_change" in out.columns:
     d = out["kept_change"].dropna()
     if len(d):
         print(f"\nkept: median change {d.median():+.3f}, {int((d > 0.05).sum())} of {len(d)} "
