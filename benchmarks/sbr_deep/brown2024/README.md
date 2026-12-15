@@ -56,3 +56,29 @@ The figure is `mpha_redundancy_figure.svg`, drawn by `tools/redundancy_figure.py
 
 Panel B (depth with every read against depth at `assess.min_mapq`) appears once
 `benchmarks/sbr_deep/mapq_depth.sh` has run; pass its output with `--depth`.
+
+## Every carrier of the element, not only the reported pairs (`tools/element_carriers.py`)
+
+`mpha_contigs.txt` is the 28 contigs of the published mphA pairs. The element itself -- the
+2,194 bp the giver shares with them -- occurs far more widely:
+
+    python tools/element_carriers.py --catalogue <catalogue> --anchor 146_TBBIJ6883B_HS \
+        --partners benchmarks/sbr_deep/brown2024/mpha_contigs.txt --min-frac 0.25 \
+        --out mpha_carriers.tsv
+
+140 contigs hold at least a quarter of it, 117 at least half, 83 nearly all: 115 of them were
+never in the pair list. Pair counts over a redundant catalogue count assembly copies choosing
+each other, not transfers.
+
+`mpha_carriers.tsv` adds, per carrier, `flank_bp` (sequence that is *not* the element) and the
+unique-anchor profile from `tools/kmer_redundancy.py`. Both matter for naming a host:
+
+- 15% of carriers have under 500 bp that is not the element, 60% under 2 kb, median 1,497 bp.
+  17 are at least 80% element. A contig that is almost all element has no host side to read a
+  host from, so a whole-contig taxonomy call on it describes the element.
+- only 14 carriers combine 3 kb+ of host-side sequence with any useful unique anchor, and the
+  giver `146_TBBIJ6883B_HS` is by far the clearest of them (8.7% of windows without an anchor,
+  against 54% for the next best).
+
+This is why most of these contigs classify only to domain: not because their hosts disagree,
+but because the sequence being classified is mobile element rather than chromosome.
