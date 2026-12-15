@@ -12,6 +12,7 @@ With --compare, every state is set against the same segment/observation in an ea
 """
 import argparse
 import os
+import time
 import sys
 
 import numpy as np
@@ -139,6 +140,12 @@ def main(argv=None):
 
     # 4. in situ
     section("in situ")
+    # the --seen variants are produced by a separate pass, so a re-run of call leaves them
+    # behind untouched and they go on being read as if they were current. Say so loudly:
+    # twice today a comparison was made against files a day older than the run.
+    fresh = os.path.getmtime(os.path.join(d, "states.tsv")) \
+        if os.path.exists(os.path.join(d, "states.tsv")) else 0
+    stale = []
     for name in sorted(os.listdir(d)):
         if not name.startswith("insitu_"):
             continue
@@ -148,12 +155,22 @@ def main(argv=None):
         for c in ("reason", "tier", "lineage_relation", "direction"):
             if c in t.columns and len(t):
                 bits.append(c + " " + ", ".join(f"{k} {v}" for k, v in t[c].value_counts().items()))
-        print(f"   {name}: {len(t):,} rows" + ("; " + "; ".join(bits) if bits else ""))
+        old = fresh and os.path.getmtime(p) < fresh - 60
+        if old:
+            stale.append(name)
+        print(f"   {name}: {len(t):,} rows" + ("; " + "; ".join(bits) if bits else "")
+              + ("   <-- STALE, older than states.tsv" if old else ""))
         if name.startswith("insitu_events") and 0 < len(t) <= 20:
             keep = [c for c in ("event_id", "recipient_contig", "donor_contig", "date", "tier",
                                 "lineage_relation", "recipient_junction_contigs",
                                 "recipient_junction_discordant") if c in t.columns]
             print(t[keep].to_string(index=False, max_colwidth=28))
+
+    if stale:
+        print(f"\n   !! {len(stale)} file(s) predate this run and describe an earlier one:")
+        for n in stale:
+            print(f"      {n}  ({time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(os.path.join(d, n))))})")
+        print("      re-run the --seen variants before comparing them with anything above.")
 
     # 5. the paper's pairs
     if args.pairs and os.path.exists(args.pairs):
