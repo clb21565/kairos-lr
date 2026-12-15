@@ -101,6 +101,61 @@ def group(sketches, names, containment, max_postings, max_group):
     return groups, edges
 
 
+def greedy_cover(sketches, order, novelty):
+    """Keep a contig when enough of its content is not in the reference yet.
+
+    Single linkage asks "is this contig like that one"; transitivity then chains unrelated
+    sequences through intermediates, and on the SBR event contigs that produced a group of
+    12,039. This asks a different question -- "does this contig add anything" -- which has no
+    transitivity to exploit: a contig is kept against the reference built so far, never against
+    one neighbour. Longest first, so representatives are the most complete assemblies.
+
+    Returns (kept indices, assignment of every index to a kept index)."""
+    covered = set()
+    kept, owner = [], {}
+    index = collections.defaultdict(list)          # hash -> kept contigs carrying it
+    for i in order:
+        s = sketches[i]
+        if not len(s):
+            kept.append(i)
+            owner[i] = i
+            continue
+        new = sum(1 for h in s if h not in covered)
+        if new >= novelty * len(s):
+            kept.append(i)
+            owner[i] = i
+            for h in s:
+                covered.add(h)
+                index[h].append(i)
+        else:                                      # folded in: whichever kept contig holds most of it
+            votes = collections.Counter()
+            for h in s:
+                for j in index[h]:
+                    votes[j] += 1
+            owner[i] = votes.most_common(1)[0][0] if votes else i
+            if owner[i] == i:
+                kept.append(i)
+    return kept, owner
+
+
+def junction_topup(jl, names, owner, lens, name_to_i):
+    """Add back one carrier for every junction class the kept set no longer holds.
+
+    A contig whose only novelty is a junction can fall under the novelty bar, and losing it
+    deletes a detected event from the catalogue outright. Cheap to repair exactly, so repair it
+    exactly rather than tuning a threshold until it mostly works."""
+    kept = {i for i, o in owner.items() if o == i}
+    added = 0
+    for cls, g in jl.groupby("junction_class"):
+        idx = [name_to_i[c] for c in g["contig"] if c in name_to_i]
+        if idx and not any(owner[i] == i for i in idx):
+            best = max(idx, key=lambda i: lens[i])
+            owner[best] = best
+            kept.add(best)
+            added += 1
+    return added
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--catalogue", required=True)
@@ -116,6 +171,12 @@ def main(argv=None):
                     help="contigs with a smaller sketch are left alone: too short to judge")
     ap.add_argument("--max-postings", type=int, default=200)
     ap.add_argument("--max-group", type=int, default=0, help="0: no cap on single-linkage chains")
+    ap.add_argument("--method", choices=["greedy", "linkage"], default="greedy",
+                    help="greedy: keep a contig when it adds content the reference lacks. "
+                         "linkage: single-linkage clustering by --containment (it chains)")
+    ap.add_argument("--novelty", default="0.2",
+                    help="greedy: fraction of a contig's content that must be new to keep it; "
+                         "a comma-separated list sweeps them")
     ap.add_argument("--junction-loci", default="", help="measure what one representative would lose")
     ap.add_argument("--clusters", default="", help="existing derep clusters.tsv, to compare with")
     ap.add_argument("--out-groups", required=True)
@@ -137,7 +198,8 @@ def main(argv=None):
     sys.stderr.write(f"{len(small):,} contigs too short to judge at scale {a.scale} "
                      f"(sketch < {a.min_sketch}); left in groups of their own\n")
 
-    thresholds = [float(x) for x in str(a.containment).split(",") if x.strip()]
+    par = a.novelty if a.method == "greedy" else a.containment
+    thresholds = [float(x) for x in str(par).split(",") if x.strip()]
     write_at = a.write_at or thresholds[0]
     sub = [sk[i] for i in judged]
 
@@ -146,51 +208,56 @@ def main(argv=None):
         jl = pd.read_csv(a.junction_loci, sep="\t", dtype=str)
         jl = jl[jl["contig"].isin(set(names))]
 
+    name_to_i = {n: i for i, n in enumerate(names)}
+    label = "novelty" if a.method == "greedy" else "containment"
     if len(thresholds) > 1:
-        print(f"\n{'containment':>11} {'groups':>9} {'collapse':>9} {'largest':>8} "
-              + (f"{'junctions kept':>15}" if jl is not None else ""), file=sys.stderr)
+        print(f"\n{label:>11} {'kept':>9} {'collapse':>9} {'largest':>8} "
+              + (f"{'junctions':>11} {'top-up':>8}" if jl is not None else ""), file=sys.stderr)
     chosen = None
     for t in thresholds:
-        groups_t, edges_t = group(sub, judged, t, a.max_postings, a.max_group)
-        n_groups = len(groups_t) + len(small)
-        rep_of = {}
-        for members in groups_t.values():
-            idx = [judged[m] for m in members]
-            rep = names[max(idx, key=lambda i: lens[i])]
-            for i in idx:
-                rep_of[names[i]] = rep
-        for i in small:
-            rep_of[names[i]] = names[i]
-        if t == write_at or chosen is None:
-            chosen = (groups_t, edges_t)
-        if len(thresholds) > 1:
+        if a.method == "greedy":
+            order = sorted(range(len(names)), key=lambda i: -lens[i])
+            _, owner = greedy_cover(sk, order, t)
+            before = sum(1 for i, o in owner.items() if o == i)
+            added = junction_topup(jl, names, owner, lens, name_to_i) if jl is not None else 0
+            rep_of = {names[i]: names[owner[i]] for i in range(len(names))}
+            n_groups = before + added
+            big = max(collections.Counter(owner.values()).values(), default=1)
+        else:
+            groups_t, _ = group(sub, judged, t, a.max_postings, a.max_group)
+            rep_of, added = {}, 0
+            for members in groups_t.values():
+                idx = [judged[m] for m in members]
+                rep = names[max(idx, key=lambda i: lens[i])]
+                for i in idx:
+                    rep_of[names[i]] = rep
+            for i in small:
+                rep_of[names[i]] = names[i]
+            n_groups = len(groups_t) + len(small)
             big = max((len(v) for v in groups_t.values()), default=1)
+        if t == write_at or chosen is None:
+            chosen = rep_of
+        if len(thresholds) > 1:
             jtxt = ""
             if jl is not None:
                 tot = jl["junction_class"].nunique()
                 kpt = jl[jl["contig"].map(rep_of) == jl["contig"]]["junction_class"].nunique()
-                jtxt = f"{kpt / max(tot, 1):>14.1%}"
+                jtxt = f"{kpt / max(tot, 1):>10.1%} {added:>8,}"
             print(f"{t:>11.2f} {n_groups:>9,} {len(names) / max(n_groups, 1):>8.2f}x "
                   f"{big:>8,} {jtxt}", file=sys.stderr)
-    groups, edges = chosen
-    rows, gid = [], 0
-    for members in groups.values():
-        gid += 1
-        idx = [judged[m] for m in members]
-        rep = max(idx, key=lambda i: lens[i])
-        for i in idx:
-            rows.append(dict(contig=names[i], length=lens[i], group=f"G{gid:07d}",
-                             group_size=len(idx), representative=names[rep]))
-    for i in small:
-        gid += 1
-        rows.append(dict(contig=names[i], length=lens[i], group=f"G{gid:07d}",
-                         group_size=1, representative=names[i]))
+    rep_of = chosen
+    rows = []
+    size = collections.Counter(rep_of.values())
+    for i, n in enumerate(names):
+        rows.append(dict(contig=n, length=lens[i], representative=rep_of[n],
+                         group_size=size[rep_of[n]], kept=int(rep_of[n] == n)))
     out = pd.DataFrame(rows)
+    out["group"] = out["representative"]
     out.to_csv(a.out_groups, sep="\t", index=False)
 
     sizes = out.groupby("group").size()
-    print(f"\n{len(out):,} contigs -> {len(sizes):,} groups ({len(out) / max(len(sizes), 1):.2f}x), "
-          f"{edges:,} merging edges", file=sys.stderr)
+    print(f"\n{len(out):,} contigs -> {len(sizes):,} kept "
+          f"({len(out) / max(len(sizes), 1):.2f}x)", file=sys.stderr)
     print(f"  largest group {int(sizes.max())}, groups of 1: {int((sizes == 1).sum()):,} "
           f"({(sizes == 1).mean():.1%})", file=sys.stderr)
     for lo, hi in ((2, 2), (3, 5), (6, 20), (21, 10 ** 9)):

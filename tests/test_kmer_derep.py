@@ -126,7 +126,7 @@ def test_junction_loss_is_reported(tmp_path, capsys):
                  ).to_csv(jl, sep="\t", index=False)
     out = tmp_path / "groups.tsv"
     kd.main(["--catalogue", str(fa), "--contigs", str(names), "--out-groups", str(out),
-             "--junction-loci", str(jl)])
+             "--junction-loci", str(jl), "--method", "linkage"])
     err = capsys.readouterr().err
     assert "2 classes on these contigs" in err and "leaves 1" in err
 
@@ -139,7 +139,7 @@ def test_sweep_reports_a_row_per_threshold(tmp_path, capsys):
     fa, names = _catalogue(tmp_path, recs)
     out = tmp_path / "groups.tsv"
     kd.main(["--catalogue", str(fa), "--contigs", str(names), "--out-groups", str(out),
-             "--containment", "0.4,0.8"])
+             "--containment", "0.4,0.8", "--method", "linkage"])
     err = capsys.readouterr().err
     assert "containment" in err and "0.40" in err and "0.80" in err
     # loose joins the overlapping pair, strict does not
@@ -153,8 +153,80 @@ def test_write_at_chooses_which_threshold_is_written(tmp_path):
     fa, names = _catalogue(tmp_path, recs)
     out = tmp_path / "groups.tsv"
     kd.main(["--catalogue", str(fa), "--contigs", str(names), "--out-groups", str(out),
-             "--containment", "0.4,0.9", "--write-at", "0.9"])
+             "--containment", "0.4,0.9", "--write-at", "0.9", "--method", "linkage"])
     assert pd.read_csv(out, sep="\t")["group"].nunique() == 2      # strict: kept apart
     kd.main(["--catalogue", str(fa), "--contigs", str(names), "--out-groups", str(out),
-             "--containment", "0.4,0.9", "--write-at", "0.4"])
+             "--containment", "0.4,0.9", "--write-at", "0.4", "--method", "linkage"])
     assert pd.read_csv(out, sep="\t")["group"].nunique() == 1      # loose: merged
+
+
+# ── greedy coverage ──────────────────────────────────────────────────────────
+
+def test_greedy_folds_in_a_contained_contig_and_keeps_a_novel_one():
+    rng = random.Random(10)
+    g = seq(40000, rng)
+    full = kd.sketch(g[:25000].encode(), 31, 50)
+    inside = kd.sketch(g[:12000].encode(), 31, 50)
+    elsewhere = kd.sketch(seq(15000, rng).encode(), 31, 50)
+    kept, owner = kd.greedy_cover([full, inside, elsewhere], [0, 1, 2], 0.2)
+    assert owner[1] == 0                 # contained: folded into the long one
+    assert owner[2] == 2                 # unrelated: kept
+    assert sorted(kept) == [0, 2]
+
+
+def test_greedy_does_not_chain():
+    """A~B and B~C must not put A with C: the failure that gave a group of 12,039."""
+    rng = random.Random(11)
+    g = seq(90000, rng)
+    a = kd.sketch(g[0:30000].encode(), 31, 50)
+    b = kd.sketch(g[20000:50000].encode(), 31, 50)
+    c = kd.sketch(g[40000:70000].encode(), 31, 50)
+    kept, owner = kd.greedy_cover([a, b, c], [0, 1, 2], 0.2)
+    # each adds two thirds of itself, so all three survive; none is swallowed by a chain
+    assert len(kept) == 3
+    assert owner[0] == 0 and owner[1] == 1 and owner[2] == 2
+
+
+def test_greedy_keeps_everything_when_novelty_is_zero():
+    rng = random.Random(12)
+    g = seq(30000, rng)
+    sk = [kd.sketch(g[:20000].encode(), 31, 50), kd.sketch(g[:10000].encode(), 31, 50)]
+    kept, _ = kd.greedy_cover(sk, [0, 1], 0.0)
+    assert len(kept) == 2
+
+
+def test_junction_topup_restores_a_dropped_carrier(tmp_path):
+    """A contig whose only novelty is a junction falls under the bar; losing it deletes
+    a detected event from the catalogue, so it is added back exactly."""
+    names = ["long", "folded"]
+    lens = [25000, 12000]
+    owner = {0: 0, 1: 0}
+    jl = pd.DataFrame([dict(junction_class="J1", contig="long"),
+                       dict(junction_class="J2", contig="folded")])
+    added = kd.junction_topup(jl, names, owner, lens, {"long": 0, "folded": 1})
+    assert added == 1 and owner[1] == 1
+
+
+def test_junction_topup_adds_nothing_when_a_carrier_is_already_kept(tmp_path):
+    names = ["long", "folded"]
+    owner = {0: 0, 1: 0}
+    jl = pd.DataFrame([dict(junction_class="J1", contig="long"),
+                       dict(junction_class="J1", contig="folded")])
+    assert kd.junction_topup(jl, names, owner, [25000, 12000], {"long": 0, "folded": 1}) == 0
+
+
+def test_greedy_end_to_end_reports_full_junction_retention(tmp_path, capsys):
+    rng = random.Random(13)
+    g = seq(40000, rng)
+    recs = [("long", g[:25000]), ("inside", g[:12000]), ("other", seq(15000, rng))]
+    fa, names = _catalogue(tmp_path, recs)
+    jl = tmp_path / "jl.tsv"
+    pd.DataFrame([dict(junction_class="J1", contig="long"),
+                  dict(junction_class="J2", contig="inside")]).to_csv(jl, sep="\t", index=False)
+    out = tmp_path / "groups.tsv"
+    kd.main(["--catalogue", str(fa), "--contigs", str(names), "--out-groups", str(out),
+             "--junction-loci", str(jl), "--novelty", "0.2,0.5"])
+    err = capsys.readouterr().err
+    assert "novelty" in err
+    df = pd.read_csv(out, sep="\t")
+    assert set(df.columns) >= {"contig", "representative", "kept", "group_size"}
