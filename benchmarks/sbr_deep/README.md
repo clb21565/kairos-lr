@@ -43,3 +43,17 @@ Check speed first (one segment-sized range, from a compute node):
 Outputs go to `results/call_deep` (config `call_dir`), so stage 2's `results/call` stays.
 No planted reads: every call is native. The 4 planted contigs remain in the catalogue so detect
 is reused; ignore events touching `ev0001_*`.
+
+## Junction reads without an aligner (`junction_kmers.sh`, `tools/shared_junctions.py`)
+
+`sbatch benchmarks/sbr_deep/junction_kmers.sh` counts reads carrying exact junction k-mers for
+the mphA-pair segments plus random controls and sets them against `states.tsv`
+(`$CALL_DIR/junction_kmers/report.tsv`). Result on the derep deep run (2026-12-15): at junctions
+unique in the catalogue raw ≈ credited reads; shared junctions (855 of 1012 segments) lose their
+reads to the other contigs, and the mphA partner junctions are among them. To see which contigs
+share a flagged junction, with their segments, states, lineage and events with the mphA contig:
+
+    python tools/shared_junctions.py --jk-dir results/call_deep_derep/junction_kmers \
+        --call-dir results/call_deep_derep --fasta results/detect/sbr_derep.fa \
+        --taxonomy results/detect/sbr_derep.assignRes2.tsv --anchor 146_TBBIJ6883B_HS \
+        --out results/call_deep_derep/junction_kmers/shared_partners.tsv
