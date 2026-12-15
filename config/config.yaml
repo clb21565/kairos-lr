@@ -91,6 +91,13 @@ max_overlap: 1.0            # a contig pair is redundant, and dropped before reg
                             # to catch assemblies of one organism that merely overlap -- but a
                             # short contig that is only a mobile element shares all its ORFs
                             # with every carrier, so lowering it drops those events too.
+min_unshared_orfs: 0        # the same judgement as a count: also redundant when the smaller
+                            # contig has at most this many ORFs the pair does not share. A count
+                            # says the same thing about a 4-ORF contig and a 400-ORF one, where
+                            # a fraction removes short contigs for being short. 0 is exactly
+                            # max_overlap 1.0 and changes nothing. Useful in simple communities,
+                            # where near-identical assemblies are redundancy rather than strain
+                            # variation worth keeping.
 # merge_distance: candidate HGT ORFs closer than this (bp) are merged into one region
 merge_distance: 1000
 # edge_padding: regions within this distance (bp) of a contig end are edge regions

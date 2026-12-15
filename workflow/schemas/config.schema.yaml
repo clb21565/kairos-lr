@@ -32,6 +32,7 @@ properties:
   minlen:          {type: integer, minimum: 0, default: 1000}
   min_contig_orfs: {type: integer, minimum: 1, default: 3}
   max_overlap:     {type: number, exclusiveMinimum: 0, maximum: 1, default: 1.0}
+  min_unshared_orfs: {type: integer, minimum: 0, default: 0}
   merge_distance:  {type: integer, minimum: 0, default: 1000}
   edge_padding:    {type: integer, minimum: 0, default: 1000}
   slop:            {type: integer, minimum: 0, default: 1000}
