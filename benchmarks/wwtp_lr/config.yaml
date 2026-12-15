@@ -25,12 +25,23 @@
 #
 #   EXTRA_CONFIG=benchmarks/wwtp_lr/config.yaml sbatch slurm/kairos_driver.sbatch detect assess call
 #
-# Fill in benchmarks/wwtp_lr/samples.tsv first (read paths; read_type ont or hifi; one group so
-# the two compartments are compared with each other), and set the catalogue below.
+# Fill in the read paths in benchmarks/wwtp_lr/samples.tsv (AAI9 influent, AAAS11 sludge,
+# both in one group so the compartments are compared with each other), and the two FILL_IN paths
+# below: the catalogue, and the contig taxonomy from the earlier long-read run.
 catalogue: FILL_IN/wwtp_lr_catalogue.fa
 catalogue_name: wwtp_lr
 samples: benchmarks/wwtp_lr/samples.tsv
 call_dir: results/call_wwtp_lr
+
+# Contig taxonomy from the earlier long-read run, rather than assigning the whole catalogue
+# against GTDB again -- the expensive part of detect, and the only part of that run reused here.
+# It is keyed on contig names, so it survives everything else having changed: rows for contigs
+# this catalogue does not have are dropped, contigs the table does not have come out
+# unclassified, and the log says what fraction matched. If that fraction is low the catalogue is
+# not the one the table was built from, and the lineage filter would be working on very little.
+# Region taxonomy still runs: region names come from the detect run that made them, so an old
+# table describes different regions. It is a few thousand sequences, not 1.35 million.
+contig_taxonomy: FILL_IN/previous_run.assignRes2.tsv
 
 derep:
   enabled: true

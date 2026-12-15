@@ -84,6 +84,12 @@ derep:
 # ── HGT region detection ─────────────────────────────────────────────────────
 # min_contig_orfs: contigs with fewer ORFs are not used by derep-detect
 min_contig_orfs: 3
+contig_taxonomy: ""         # an mmseqs assignRes table from an earlier run, reused instead of
+                            # assigning the whole catalogue against GTDB again. Keyed on contig
+                            # names: rows for contigs this catalogue lacks are dropped, contigs
+                            # the table lacks come out unclassified, and the run says how many
+                            # matched. Region taxonomy is not reusable -- region names come from
+                            # the detect run that made them -- and is cheap anyway.
 max_overlap: 1.0            # a contig pair is redundant, and dropped before regions are
                             # called, when it shares this fraction of the SMALLER contig's
                             # ORF clusters. 1.0 (kairos' long-standing value) removes only a

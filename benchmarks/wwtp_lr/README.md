@@ -1,6 +1,7 @@
 # Paired long-read influent / activated sludge
 
-Two 24-hour composites from one plant, one sampling, long reads. The in situ rule needs an
+Aalborg West: **AAI9** (influent) and **AAAS11** (activated sludge), 24-hour composites, one
+sampling, long reads. The in situ rule needs an
 order, and there is no time series, so the compartments are the order: `call.order_by:
 compartment`, influent before sludge.
 
@@ -50,9 +51,21 @@ sat at ~1x coverage with 48-100% of their windows unanchored. A long read spanni
 into kilobases of host flank is self-anchoring -- the host is named by the same read that carries
 the element, with no catalogue attribution step to fail.
 
+## Reused from the earlier long-read run
+
+`contig_taxonomy` points at that run's `assignRes2.tsv`, so the catalogue is not assigned against
+GTDB again -- the expensive part of detect. Nothing else from that run is used: it is keyed on
+contig names, so it survives everything else having changed, and the log reports what fraction of
+this catalogue's contigs it covers. A low fraction means the table was built from a different
+catalogue, and the lineage filter would be running on very little.
+
+Region taxonomy is **not** reused. Region names come from the detect run that made them, so an
+old table describes different regions; it is also only a few thousand sequences.
+
 ## Before running
 
-- Fill in `samples.tsv` (read paths, `read_type` `ont` or `hifi`) and `catalogue` in `config.yaml`.
+- Fill in the read paths in `samples.tsv` (AAI9 influent, AAAS11 sludge).
+- Fill in `catalogue` and `contig_taxonomy` in `config.yaml`.
 - Both samples share one `group`, so the two compartments are compared with each other.
 - Sequence the influent as deeply as the budget allows relative to the sludge. The claim rests
   entirely on influent absence being real, so that is where the power has to be.
