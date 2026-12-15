@@ -255,7 +255,7 @@ def test_greedy_keeps_a_contig_too_short_to_judge():
     rng = random.Random(16)
     g = seq(40000, rng)
     full = kd.sketch(g.encode(), 31, 50)
-    tiny = kd.sketch(g[:600].encode(), 31, 50)       # a handful of hashes, all inside full
+    tiny = kd.sketch(g[:200].encode(), 31, 50)       # a handful of hashes, all inside full
     assert len(tiny) < 5
     kept, owner = kd.greedy_cover([full, tiny], [0, 1], 0.2, min_sketch=5)
     assert owner[1] == 1 and sorted(kept) == [0, 1]
