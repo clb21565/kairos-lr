@@ -1,0 +1,28 @@
+# Layer on top of config.yaml + config_derep.yaml: count a shared junction's copies together
+# AND name the host taxon they agree on, into a call dir of its own so results/call_deep_derep
+# stays for comparison.
+#
+# These two settings are halves of one idea and were never run together. Pooling was rejected
+# on 2026-12-15 because a pooled `present` says the junction is in the sample without saying
+# which contig carries it -- at the mphA partner junctions the class has 30-76 reads over 17-50
+# loci while the segment's own count is 0. call.ambiguous_host: resolve answers exactly that
+# objection: the candidate contigs disagree about which one, and 61-83% of shared junctions in
+# this catalogue still agree about *what organism*, which is the claim an in situ recipient
+# actually needs. Pooling supplies the reads, resolve supplies the host.
+#
+# block_absent (the default) keeps the protection against a false `absent` but refuses to let
+# class counts create presence, so there is almost nothing left for resolve to work on: the
+# 2026-12-15 run produced one event, and that one was not ambiguous. Pooling also gives the
+# absent protection, since absent is then computed on the pooled count.
+#
+#   EXTRA_CONFIG="benchmarks/sbr_deep/config.yaml benchmarks/sbr_deep/config_derep.yaml \
+#     benchmarks/sbr_deep/config_pool_resolve.yaml" sbatch slurm/kairos_driver.sbatch call
+# Only call runs again (detect and assess outputs are reused).
+catalogue_name: sbr_derep
+call_dir: results/call_deep_derep_pr
+derep:
+  enabled: true
+call:
+  shared_junction: pool
+  ambiguous_host: resolve
+  host_min_rank: p
