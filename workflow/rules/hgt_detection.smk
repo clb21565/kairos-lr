@@ -4,9 +4,17 @@
 # extract/classify the candidate regions (regions-v2.py).
 #
 # Expects the following to already be defined by the top-level Snakefile:
-#   DET, MIN_CONTIG_ORFS, MERGE_DISTANCE, EDGE_PADDING, SLOP, kairos_dd, regions
+#   DET, MIN_CONTIG_ORFS, MAX_OVERLAP, MERGE_DISTANCE, EDGE_PADDING, SLOP, kairos_dd, regions
 # ─────────────────────────────────────────────────────────────────────────────
 
+# max_overlap calls a contig pair redundant when it shares at least that fraction of the
+# SMALLER contig's ORF clusters, and removes it before regions are called. At 1.0, the
+# default and what kairos has always run, only a pair whose smaller contig is entirely
+# contained in the larger is removed -- the ORF-level twin of the containment blindness in
+# derep_catalogue. On the SBR catalogue 12.6% of the surviving pairs share 90% or more of
+# the smaller contig's ORFs.
+# It cuts both ways: a short contig that is nothing but a mobile element shares all of its
+# ORFs with every carrier, so it is already called redundant at 1.0 and the event with it.
 rule run_derep_detect:
     input:
         coords = f"{DET}.ffn_coords.tsv",
@@ -21,7 +29,7 @@ rule run_derep_detect:
         "../envs/python.yaml"
     shell:
         """
-        python {kairos_dd} --input_clust_file {input.clusts} --minimum_orfs {MIN_CONTIG_ORFS} --max_overlap 1 --out_prefix {params.out_prefix} --coords_file {input.coords} --contigMD {input.fai}
+        python {kairos_dd} --input_clust_file {input.clusts} --minimum_orfs {MIN_CONTIG_ORFS} --max_overlap {MAX_OVERLAP} --out_prefix {params.out_prefix} --coords_file {input.coords} --contigMD {input.fai}
         """
 
 

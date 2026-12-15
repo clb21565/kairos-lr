@@ -51,6 +51,7 @@ MINSEQID      = config["min_seq_id"]
 MINQUERYCOVER = config["min_cov"]
 MINLEN        = config["minlen"]
 MIN_CONTIG_ORFS = config["min_contig_orfs"]
+MAX_OVERLAP     = config.get("max_overlap", 1.0)
 
 # ── Region detection parameters ─────────────────────────────────────────────
 # merge_distance: candidate HGT ORFs closer than this (bp) are merged into one region

@@ -84,6 +84,13 @@ derep:
 # ── HGT region detection ─────────────────────────────────────────────────────
 # min_contig_orfs: contigs with fewer ORFs are not used by derep-detect
 min_contig_orfs: 3
+max_overlap: 1.0            # a contig pair is redundant, and dropped before regions are
+                            # called, when it shares this fraction of the SMALLER contig's
+                            # ORF clusters. 1.0 (kairos' long-standing value) removes only a
+                            # pair whose smaller contig is wholly inside the larger. Lower it
+                            # to catch assemblies of one organism that merely overlap -- but a
+                            # short contig that is only a mobile element shares all its ORFs
+                            # with every carrier, so lowering it drops those events too.
 # merge_distance: candidate HGT ORFs closer than this (bp) are merged into one region
 merge_distance: 1000
 # edge_padding: regions within this distance (bp) of a contig end are edge regions
