@@ -96,3 +96,49 @@ What to look for in these data specifically: a carrier junction with reads only 
 (light depth far above dark) is the shared-junction problem, not a transfer; an event whose
 recipient shows empty-site reads and no spanning reads before the call timepoint, and spanning
 reads after, is the shape the spike-in produced (carrier 0.0 -> 0.88 over the series).
+
+## Did a junction class arrive during the series?
+
+The contig-level call cannot name which of a class's loci received an element, and on this
+catalogue that is usually the whole difficulty. The class-level question is answerable with the
+same reads: a junction class that `tools/host_consensus.py` places in one group of organisms,
+with no reads early in the series and reads later, is that element arriving in that group
+during the sampled weeks.
+
+Counting is by exact k-mer, not by alignment, for a measured reason: at shared junctions raw
+k-mer counts run 13-36x above what the aligner credits, because a read matching several loci
+equally gets MAPQ 0 and is dropped. A class is a set of exactly such loci.
+
+    sbatch --array=1-24 benchmarks/sbr_deep/class_timecourse.sh   # one sample per task
+    REPORT=1 bash benchmarks/sbr_deep/class_timecourse.sh         # the series, once they finish
+
+It uses only reads already on disk: the 18 regular runs of `benchmarks/sbr_spikein` (9 ML and
+9 INF, 2020-03-20 to 2020-04-10) and the 6 deep runs here. Samples whose FASTQ files are missing
+are skipped with a warning and named in the run log, so a partial series is visible rather than
+silent. Counting is resumable; a sample already counted is skipped.
+
+`TAXON` (default Myxococcota) and `CLASS_HOSTS` (default `class_hosts.min2.tsv`) choose the
+classes, or `IDS=file` names them directly. `COMPARTMENT=ML` restricts the question to the
+reactor, where a recipient would be.
+
+Three counts per class per sample carry the argument:
+
+| kind | what it means |
+|---|---|
+| `junction` | the element joined to this host: the signal |
+| `flank` | host sequence 300 bp away, per locus: was a candidate host there at all? |
+| `element` | optional `--element-fasta`: was the element in the system beforehand? |
+
+The flank control is what separates the two readings. A class whose junction appears late while
+its host flank was present from the start is an element moving into a resident population. A
+class whose junction and flank both appear late is an organism arriving that already carried it,
+which is immigration, not transfer. `timecourse.txt` counts these separately and accounts for
+every class followed, including those never seen at all.
+
+Rehearsed on a synthetic catalogue of 187 classes at 6 loci each, with three arrivals planted
+at the fifth timepoint: all three are recovered, the five resident classes are not called, and
+the arithmetic closes at 94 of 94 classes followed. Throughput is about 50k reads/s per task.
+
+What it cannot do: a class is still not a contig, and a class with few reads on either side of
+the boundary is a coin toss. Read the counts in `timecourse.tsv`, not the count of classes in
+`timecourse.txt`.
