@@ -1,0 +1,20 @@
+# Layer on top of config.yaml + config_greedy.yaml: the greedy catalogue, counted and attributed
+# the same way results/call_deep_derep_pr was, so the two differ only in the catalogue.
+#
+# config_greedy.yaml on its own leaves call.shared_junction at its default (block_absent), which
+# is not what call_deep_derep_pr used. Comparing those two changes the catalogue and the counting
+# rule at once, and block_absent alone moves undetermined from 33% to 80%, so it dominates
+# anything dereplication does. Layer this to hold the counting fixed.
+#
+# config_pool_resolve.yaml cannot be layered here instead: it also sets catalogue_name and
+# call_dir, which would send the run back to the mmseqs catalogue and overwrite its output.
+#
+#   EXTRA_CONFIG="benchmarks/sbr_deep/config.yaml benchmarks/sbr_deep/config_greedy.yaml \
+#     benchmarks/sbr_deep/config_greedy_pr.yaml" sbatch slurm/kairos_driver.sbatch call
+#
+# Only call re-runs: detect and assess on the greedy catalogue are reused.
+call_dir: results/call_deep_greedy_pr
+call:
+  shared_junction: pool
+  ambiguous_host: resolve
+  host_min_rank: p
