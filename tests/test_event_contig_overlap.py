@@ -158,7 +158,7 @@ def test_a_short_contig_pair_is_not_condemned_by_its_length(tmp_path, capsys):
     assert d.shared_frac_smaller[0] > 0.3          # a third of the contig: the old rule worries
     assert 0.9 < d.excess_ratio[0] < 1.2           # but it is exactly the region
     assert not d.share_genome[0]
-    assert "over the event's own region" in capsys.readouterr().err
+    assert "over the pair's own regions" in capsys.readouterr().err
 
 
 def test_sharing_far_more_than_the_region_is_caught(tmp_path):
@@ -214,3 +214,40 @@ def test_events_without_a_segment_column_are_refused_when_sizing(tmp_path):
     seg = segments(tmp_path, [{"segment_id": "SG1", "shared_start": 0, "shared_end": 10}])
     with pytest.raises(SystemExit):
         eo.main(["--events", ev, "--catalogue", fa, "--segments", seg])
+
+
+def test_two_events_on_one_contig_pair_share_the_budget(tmp_path, capsys):
+    """Charging all the shared sequence to each region in turn condemns both. Sum them."""
+    rng = random.Random(15)
+    e1, e2 = seq(2000, rng), seq(2000, rng)
+    contigs = {"a": seq(5000, rng) + e1 + seq(500, rng) + e2,
+               "b": seq(5000, rng) + e1 + seq(500, rng) + e2}
+    fa, ev = write(tmp_path, contigs,
+                   [{"event_id": "EV1", "recipient_contig": "a", "donor_contig": "b",
+                     "recipient_segment": "SG1", "donor_segment": "SG1"},
+                    {"event_id": "EV2", "recipient_contig": "b", "donor_contig": "a",
+                     "recipient_segment": "SG2", "donor_segment": "SG2"}])
+    seg = segments(tmp_path, [{"segment_id": "SG1", "shared_start": 5000, "shared_end": 7000},
+                              {"segment_id": "SG2", "shared_start": 7500, "shared_end": 9500}])
+    out = tmp_path / "o.tsv"
+    eo.main(["--events", ev, "--catalogue", fa, "--segments", seg, "--out", str(out)])
+    d = pd.read_csv(out, sep="\t")
+    assert set(d.pair_region_bp) == {4000}          # both regions, not one
+    assert set(d.pair_events) == {2}
+    assert all(d.excess_ratio < 1.2) and not d.share_genome.any()
+    assert "share a contig pair with another" in capsys.readouterr().err
+
+
+def test_the_pair_is_unordered_because_donor_and_recipient_swap(tmp_path):
+    rng = random.Random(16)
+    el = seq(2000, rng)
+    contigs = {"a": seq(9000, rng) + el, "b": seq(9000, rng) + el}
+    fa, ev = write(tmp_path, contigs,
+                   [{"recipient_contig": "a", "donor_contig": "b",
+                     "recipient_segment": "SG1", "donor_segment": "SG1"},
+                    {"recipient_contig": "b", "donor_contig": "a",
+                     "recipient_segment": "SG1", "donor_segment": "SG1"}])
+    seg = segments(tmp_path, [{"segment_id": "SG1", "shared_start": 9000, "shared_end": 11000}])
+    out = tmp_path / "o.tsv"
+    eo.main(["--events", ev, "--catalogue", fa, "--segments", seg, "--out", str(out)])
+    assert set(pd.read_csv(out, sep="\t").pair_events) == {2}

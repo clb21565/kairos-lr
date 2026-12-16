@@ -18,7 +18,9 @@ The bare fraction is not comparable across events, because it depends on how lon
 are: a 2 kb element on a 6 kb contig is a third of it and still only the element. Give
 --segments and the question is asked properly -- shared sequence against the event's OWN region
 length. excess_ratio near 1 means the pair shares the region and nothing else, whatever the
-contigs' lengths; 3 means they share three times the region they were called on.
+contigs' lengths; 3 means they share three times the region they were called on. When one pair
+of contigs carries several events, their regions are summed: all the shared sequence charged to
+each region separately would make every one of them look like excess.
 
 Exact k-mer sets, no sketching: an event list names tens of contigs, not a catalogue.
 
@@ -122,10 +124,18 @@ def main(argv=None):
             sys.exit(f"{a.events}: no recipient_segment/donor_segment column to size the region")
         sizes = ev[have].map(lambda x: length.get(str(x))).max(axis=1)
         out["region_bp"] = out["_ev"].map(sizes)
-        kept = out.region_bp.notna() & (out.region_bp > a.k)
+        # A pair can share several regions, one per event. Charging all the shared sequence to
+        # each region in turn makes every one of them look like excess, so the comparison is
+        # against the pair's regions together: unordered, because donor and recipient swap.
+        pair = [frozenset((r, d)) for r, d in zip(out.recipient_contig, out.donor_contig)]
+        out["_pair"] = pair
+        out["pair_region_bp"] = out.groupby("_pair", sort=False).region_bp.transform("sum")
+        out["pair_events"] = out.groupby("_pair", sort=False).region_bp.transform("size")
+        kept = out.pair_region_bp.notna() & (out.pair_region_bp > a.k)
         out.loc[kept, "excess_ratio"] = (
-            out.loc[kept, "shared_kmers"] / (out.loc[kept, "region_bp"] - a.k + 1)).round(2)
+            out.loc[kept, "shared_kmers"] / (out.loc[kept, "pair_region_bp"] - a.k + 1)).round(2)
         out["share_genome"] = out.excess_ratio > a.max_excess
+        out = out.drop(columns=["_pair"])
     out = out.drop(columns=["_ev"]).sort_values("excess_ratio" if "excess_ratio" in out else "shared_frac_smaller",
                           ascending=False)
     if a.out:
@@ -139,8 +149,11 @@ def main(argv=None):
         f"p90 {out.shared_frac_smaller.quantile(0.9):.3f}, max {out.shared_frac_smaller.max():.3f}\n")
     if "excess_ratio" in out:
         e = out.excess_ratio.dropna()
+        multi = int((out.pair_events > 1).sum())
         sys.stderr.write(
-            f"  shared sequence over the event's own region: median {e.median():.2f}x, "
+            (f"  {multi} events share a contig pair with another, so each pair's regions are "
+             "summed\n" if multi else "")
+            + f"  shared sequence over the pair's own regions: median {e.median():.2f}x, "
             f"p90 {e.quantile(0.9):.2f}x, max {e.max():.2f}x"
             + (f" ({len(out) - len(e)} events could not be sized)\n" if len(e) < len(out) else "\n")
             + f"  share more than the region (> {a.max_excess}x): {g} ({g / n:.1%})"
