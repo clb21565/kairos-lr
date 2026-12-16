@@ -25,6 +25,7 @@
 # runs out of time can simply be resubmitted.
 #
 # Outputs under $OUT (default results/class_timecourse):
+#   samples.tsv, samples.<task>.tsv   the series, and each array task's private copy
 #   patterns.tsv, kmers.txt           the k-mers searched
 #   counts/<sample>.tsv, .total       counts and reads searched, per sample
 #   timecourse.tsv / .txt             the series and what it supports
@@ -53,8 +54,41 @@ PY=${PY:-python}
 COUNTS="$OUT/counts"      # kept apart so */*.tsv cannot sweep up patterns.tsv
 mkdir -p "$OUT" "$COUNTS"
 
+# Tags this task's scratch files. Two tasks counting one sample used to write the same
+# .part and .total.raw, so one could move the other's half-written file into place.
+TAG=${SLURM_ARRAY_JOB_ID:-${SLURM_JOB_ID:-local}}_${SLURM_ARRAY_TASK_ID:-0}_$$
+
+# Is a counts file whole? cmd_count writes a header, three columns, and each (class, kind)
+# exactly once, so a repeated key or a malformed row means two writers interleaved. Prints the
+# reason and returns non-zero when it is not; prints nothing and returns 0 when it is.
+check_counts() {
+    local f="$COUNTS/$1.tsv" t="$COUNTS/$1.total"
+    awk -F'\t' -v tot="$t" '
+        function fail(msg) { print msg; bad = 1; exit 1 }
+        NR == 1 { if ($0 != "junction_class\tkind\treads") fail("bad header"); next }
+        NF != 3 { fail(sprintf("malformed row %d", NR)) }
+        $3 !~ /^[0-9]+$/ { fail(sprintf("non-numeric count at row %d", NR)) }
+        {
+            key = $1 SUBSEP $2
+            if (key in seen) fail(sprintf("duplicate cell %s/%s", $1, $2))
+            seen[key] = 1
+        }
+        END {
+            if (bad) exit 1
+            if (NR < 1) fail("empty counts file")
+            n = 0
+            while ((getline line < tot) > 0) n++
+            if (n != 1) fail("total file is not one line")
+            if (line !~ /^[^ ]+ [0-9]+$/) fail("malformed total")
+        }' "$f"
+}
+
 # ── the sample sheet: every series sample whose reads are on disk ────────────
-SHEET="$OUT/samples.tsv"
+# Every array task builds this, so it MUST be task-private: when all 24 wrote the one path,
+# each truncated it while the others were reading it, SLURM_ARRAY_TASK_ID resolved to a
+# different sample in each task, and ten samples were never counted while others were counted
+# twice. It is derived from runs.tsv and what is on disk, so every task builds the same copy.
+SHEET="$OUT/samples${SLURM_ARRAY_TASK_ID:+.$SLURM_ARRAY_TASK_ID}.tsv"
 {
   printf 'sample\ttimepoint\tcompartment\treads\n'
   awk -F'\t' 'NR>1 && $1!="" {print $1"\t"$2"\t"$5"\tbenchmarks/sbr_spikein/reads/"$6}' \
@@ -104,18 +138,23 @@ while IFS=$'\t' read -r s t c prefix; do
     fi
     [ -n "${REPORT:-}" ] && continue
     if [ -s "$COUNTS/$s.tsv" ] && [ -s "$COUNTS/$s.total" ]; then
-        echo "$s: already counted, skipping"
-        continue
+        # A counts file left by the racing version may be two tasks' output interleaved, so
+        # being present is not enough to trust it. Damaged ones are recounted, not skipped.
+        if reason=$(check_counts "$s"); then
+            echo "$s: already counted, skipping"
+            continue
+        fi
+        echo "$s: counted but $reason -- recounting" >&2
     fi
     echo "=== $s ($t $c) $(date +%H:%M:%S)"
     zcat "${prefix}_1.fastq.gz" "${prefix}_2.fastq.gz" \
-        | awk 'NR%4==2 {n++; print} END {print n > "'"$COUNTS/$s.total.raw"'"}' \
+        | awk 'NR%4==2 {n++; print} END {print n > "'"$COUNTS/$s.total.$TAG.raw"'"}' \
         | { LC_ALL=C grep -F -f "$OUT/kmers.txt" || true; } \
         | $PY tools/class_timecourse.py count --patterns "$OUT/patterns.tsv" \
-              --out "$COUNTS/$s.tsv.part"
-    mv "$COUNTS/$s.tsv.part" "$COUNTS/$s.tsv"
-    printf '%s %s\n' "$s" "$(cat "$COUNTS/$s.total.raw")" > "$COUNTS/$s.total"
-    rm -f "$COUNTS/$s.total.raw"
+              --out "$COUNTS/$s.tsv.$TAG.part"
+    mv "$COUNTS/$s.tsv.$TAG.part" "$COUNTS/$s.tsv"
+    printf '%s %s\n' "$s" "$(cat "$COUNTS/$s.total.$TAG.raw")" > "$COUNTS/$s.total"
+    rm -f "$COUNTS/$s.total.$TAG.raw"
 done < "$SHEET"
 
 if [ -n "${SLURM_ARRAY_TASK_ID:-}" ]; then
