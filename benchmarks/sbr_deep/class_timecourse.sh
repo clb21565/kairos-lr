@@ -15,6 +15,14 @@
 #   sbatch --array=1-24 benchmarks/sbr_deep/class_timecourse.sh    # count, one sample each
 #   REPORT=1 bash benchmarks/sbr_deep/class_timecourse.sh          # the series, when they finish
 #
+# EXCLUDE drops samples from the series by name, space separated. The array size must then
+# match the shortened sheet, and the task -> sample mapping is positional, so every task's
+# sample shifts: counting is keyed by sample name and resumable, so tasks whose sample is
+# already counted simply skip.
+#
+#   EXCLUDE='SBR_2020-04-10_INF' sbatch --array=1-23 benchmarks/sbr_deep/class_timecourse.sh
+#   EXCLUDE='SBR_2020-04-10_INF' REPORT=1 bash benchmarks/sbr_deep/class_timecourse.sh
+#
 # or in one task, counting every sample in turn:
 #
 #   sbatch benchmarks/sbr_deep/class_timecourse.sh                 # the 187 Myxococcota classes
@@ -49,6 +57,7 @@ OUT=${OUT:-results/class_timecourse}
 EARLY=${EARLY:-2}                                # timepoints that must be clean
 MIN_READS=${MIN_READS:-2}
 COMPARTMENT=${COMPARTMENT:-ML}                   # where a recipient is looked for
+EXCLUDE=${EXCLUDE:-}                             # sample names to leave out, space separated
 PY=${PY:-python}
 
 COUNTS="$OUT/counts"      # kept apart so */*.tsv cannot sweep up patterns.tsv
@@ -100,8 +109,16 @@ SHEET="$OUT/samples${SLURM_ARRAY_TASK_ID:+.$SLURM_ARRAY_TASK_ID}.tsv"
 : > "$SHEET"
 head -1 "$SHEET.all" >> "$SHEET"
 missing=0
+dropped=0
 while IFS=$'\t' read -r s t c prefix; do
     [ "$s" = "sample" ] && continue
+    case " $EXCLUDE " in
+        *" $s "*)
+            echo "$s: excluded by EXCLUDE, not counted" >&2
+            dropped=$((dropped + 1))
+            continue
+            ;;
+    esac
     if [ -s "${prefix}_1.fastq.gz" ]; then
         printf '%s\t%s\t%s\t%s\n' "$s" "$t" "$c" "$prefix" >> "$SHEET"
     else
@@ -109,7 +126,17 @@ while IFS=$'\t' read -r s t c prefix; do
         missing=$((missing + 1))
     fi
 done < "$SHEET.all"
-echo "samples with reads on disk: $(( $(wc -l < "$SHEET") - 1 )), skipped: $missing"
+echo "samples with reads on disk: $(( $(wc -l < "$SHEET") - 1 )), skipped: $missing, excluded: $dropped"
+
+# An excluded sample must not come back through the counts directory: the report globs
+# counts/*.tsv, and a file left by an earlier run would otherwise be read again. The grid is
+# built from this sheet, so the row is dropped on the join -- but say so, rather than relying
+# on it silently.
+for s in $EXCLUDE; do
+    if [ -s "$COUNTS/$s.tsv" ]; then
+        echo "note: $COUNTS/$s.tsv exists and will be ignored" >&2
+    fi
+done
 
 # ── the k-mers ───────────────────────────────────────────────────────────────
 if [ -n "$IDS" ]; then

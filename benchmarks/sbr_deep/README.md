@@ -121,6 +121,20 @@ silent. Counting is resumable; a sample already counted is skipped.
 classes, or `IDS=file` names them directly. `COMPARTMENT=ML` restricts the question to the
 reactor, where a recipient would be.
 
+`EXCLUDE` leaves samples out of the series by name, space separated — for a run that will not
+finish, or a library not to be trusted. Pass it to **both** steps, since each rebuilds the sheet,
+and shorten the array to match: the task → sample mapping is positional, so every task's sample
+shifts. Counting is keyed by sample name and resumable, so a task landing on an already-counted
+sample skips it.
+
+    EXCLUDE='SBR_2020-04-10_INF' sbatch --array=1-23 benchmarks/sbr_deep/class_timecourse.sh
+    EXCLUDE='SBR_2020-04-10_INF' REPORT=1 bash benchmarks/sbr_deep/class_timecourse.sh
+
+Dropping an INF sample does not shorten the series under the default `COMPARTMENT=ML`: the
+report counts ML rows only, and 2020-04-10 keeps its timepoint through `SBR_2020-04-10_ML` and
+`DEEP_2020-04-10_ML`. An ML sample is the opposite case — losing one loses a timepoint from the
+window the arrival call is made over.
+
 Three counts per class per sample carry the argument:
 
 | kind | what it means |
