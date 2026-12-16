@@ -13,7 +13,11 @@
 set -euo pipefail
 PY=${PY:-$(command -v python3 || command -v python || true)}
 [ -n "$PY" ] || { echo "no python on PATH; set PY=" >&2; exit 1; }
-ASM=${ASM:-/projects/MA/HGT/wastewater_myloasm}
+# RESULT holds one directory per sample, each with <sample>_assembly.fasta and the mmseqs
+# taxonomy <sample>_assembly.assignRes2.tsv from that sample's own kairos run.
+RESULT=${RESULT:-$HOME/projects/kairos-lr/kairos-lr/result}
+# Where the assembly FASTA lives, if not beside the assignRes2 table. Tried in order.
+FASTA_DIRS=${FASTA_DIRS:-"$RESULT/%s"}
 OUT=${OUT:-results/catalogues/aalborg_w.fa}
 MINLEN=${MINLEN:-2000}
 SAMPLES=${SAMPLES:-"AAI9 AAAS11"}
@@ -21,8 +25,15 @@ SAMPLES=${SAMPLES:-"AAI9 AAAS11"}
 mkdir -p "$(dirname "$OUT")"
 : > "$OUT"
 for s in $SAMPLES; do
-    fa="$ASM/$s/results/${s}_assembly.fasta"
-    [ -s "$fa" ] || { echo "missing assembly: $fa" >&2; exit 1; }
+    fa=""
+    for d in $FASTA_DIRS; do
+        cand="${d//%s/$s}/${s}_assembly.fasta"
+        [ -s "$cand" ] && { fa="$cand"; break; }
+    done
+    [ -n "$fa" ] || { echo "no ${s}_assembly.fasta under: ${FASTA_DIRS//%s/$s}" >&2
+                      echo "set FASTA_DIRS to the directory holding it (%s stands for the sample)" >&2
+                      exit 1; }
+    echo "$s: $fa" >&2
     "$PY" - "$fa" "$MINLEN" >> "$OUT" <<'PYEOF'
 import sys
 fa, minlen = sys.argv[1], int(sys.argv[2])
@@ -49,17 +60,20 @@ print(f"{fa}: kept {kept:,} contigs >= {minlen} bp, dropped {dropped:,}", file=s
 PYEOF
 done
 
-# The catalogue holds both assemblies, so the taxonomy has to as well. Concatenating the two
-# per-sample tables is enough: tools/subset_taxonomy.py keys on contig names, so each table's
-# header row and any contig dropped by MINLEN fall out on their own.
+# The catalogue holds both assemblies, so the taxonomy has to as well. Each sample's own kairos
+# run already assigned its contigs against GTDB, and assignRes2.tsv is native mmseqs output --
+# nine columns, no header, contig first and lineage last -- which is exactly what the pipeline
+# reads. tools/subset_taxonomy.py recognises that shape and passes it through unconverted; it
+# then keeps the rows whose contig is in this catalogue, so each table's rows for contigs dropped
+# by MINLEN fall out on their own. Headerless, so concatenating is simply valid.
 TAX=${TAX:-${OUT%.fa}.contig_taxonomy.tsv}
 : > "$TAX"
 for s in $SAMPLES; do
-    t="$ASM/$s/results/${s}_contigs.tsv"
+    t="$RESULT/$s/${s}_assembly.assignRes2.tsv"
     if [ -s "$t" ]; then
         cat "$t" >> "$TAX"
     else
-        echo "no contig table for $s ($t) -- taxonomy will be missing for it" >&2
+        echo "no assignRes2 table for $s ($t) -- taxonomy will be missing for it" >&2
     fi
 done
 echo "$TAX: $(wc -l < "$TAX") rows" >&2

@@ -28,9 +28,10 @@
 # Build the catalogue first:  bash benchmarks/wwtp_lr/build_catalogue.sh
 # Contig names are already sample-prefixed (AAAS11_u7146749ctg), so the two assemblies
 # concatenate into a catalogue with unique names and the earlier run's taxonomy joins onto
-# it directly. build_catalogue.sh also concatenates the two per-sample *_contigs.tsv into the
-# table contig_taxonomy points at -- the catalogue holds both assemblies, so the taxonomy
-# must too.
+# it directly. build_catalogue.sh also concatenates the two per-sample
+# <sample>_assembly.assignRes2.tsv into the table contig_taxonomy points at -- the catalogue
+# holds both assemblies, so the taxonomy must too. Those are each sample's own kairos GTDB
+# assignment, in the nine-column mmseqs layout the pipeline reads unconverted.
 catalogue: results/catalogues/aalborg_w.fa   # benchmarks/wwtp_lr/build_catalogue.sh
 catalogue_name: aalborg_w
 samples: benchmarks/wwtp_lr/samples.tsv

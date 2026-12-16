@@ -69,16 +69,19 @@ bash benchmarks/wwtp_lr/build_catalogue.sh
 ```
 
 That concatenates the two myloasm assemblies into `results/catalogues/aalborg_w.fa` (contigs
-below `MINLEN`, default 2000 bp, dropped) and the two `*_contigs.tsv` into
-`aalborg_w.contig_taxonomy.tsv`. Contig names are already sample-prefixed
+below `MINLEN`, default 2000 bp, dropped) and the two `<sample>_assembly.assignRes2.tsv` into
+`aalborg_w.contig_taxonomy.tsv`. `RESULT` (default `~/projects/kairos-lr/kairos-lr/result`) is
+the directory holding one subdirectory per sample; set `FASTA_DIRS` if the assembly FASTA is not
+beside its assignRes2 table (`%s` stands for the sample name). Contig names are already sample-prefixed
 (`AAAS11_u7146749ctg`), so names stay unique and the earlier run's taxonomy joins straight on.
 It refuses to finish if any name repeats.
 
-`tools/subset_taxonomy.py` then works out which column holds the contig and which the lineage,
-writes double rank prefixes (`d__Bacteria`) as single (`d_Bacteria`), and converts to the
-nine-column mmseqs layout the pipeline reads. Both tables' header rows and any contig `MINLEN`
-dropped fall out by themselves, because the join is on contig names. Check the match rate it
-prints.
+`assignRes2.tsv` is native mmseqs assignRes -- nine columns, no header, contig first and
+lineage last -- which is the layout the pipeline reads, so `tools/subset_taxonomy.py` recognises
+the shape and passes it through unconverted (it logs `mmseqs assignRes: passed through`). It then
+keeps only the rows whose contig is in this catalogue, so rows for contigs `MINLEN` dropped fall
+out by themselves. Check the match rate it prints: a low one means the tables and the catalogue
+are not from the same assemblies, and the lineage filter would be running on very little.
 - Both samples share one `group`, so the two compartments are compared with each other.
 Paths, already set: reads `/projects/MA/HGT/data/{AAI9,AAAS11}.fastq.gz`, assemblies
 `/projects/MA/HGT/wastewater_myloasm/<sample>/results/`.
