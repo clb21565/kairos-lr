@@ -144,6 +144,114 @@ paper in Q1 2027, (3) in parallel, scale to the plant-wide catalogue.
   spanning element + unique flank gives directly in one observation, so the long-read work may
   reach it first and more cheaply.
 
+## 2026-12-15/16, SBR deep run: what was measured, what was wrong, what is unverified
+
+Reconstructed from the session transcript on 2026-12-16 after the conversation record was lost
+between 03:41 and 05:51. Code and results survived; this is the reasoning, recorded here so it
+does not depend on a chat log again.
+
+**The one-line result.** On this catalogue a called event cannot usually be pinned to one
+receiving contig, and the honest claim is about a *group of organisms*, not a contig. That is
+what `insitu.py --ambiguous-host resolve` computes and what `tools/taxon_movement.py` aggregates.
+
+### Measurements worth keeping
+
+- **Junction sharing.** 362,174 breakpoints in 173,461 classes: 76.0% shared, 23.8% unique,
+  0.2% repeat. Median 13 loci per shared breakpoint, p99 84, max 228; max 122 contigs in a class.
+- **Reads exist that the aligner does not credit.** At *unique* junctions raw k-mer counts
+  match BAM-credited counts; at shared junctions raw/credited is **13-36x**. The mphA partner
+  junctions carry **10-158 raw junction reads in all four observations with 0-1 credited**.
+  Pooling is therefore sound as a negative and unsound as a positive: a pooled `present` says
+  the junction sequence is in the sample, carried by one of up to 228 loci, and for an in situ
+  call the recipient's identity is the entire claim. Hence `call.shared_junction: block_absent`
+  as the default.
+- **Power is the binding constraint, measured four independent ways.** Expected spanning reads
+  at the mphA partner junctions: **lambda 0.37-1.55 for 22 of 24**, against the **lambda of about
+  4.7** a confident `absent` needs at k=2. 18 of 24 expect fewer than one read. Greedy
+  dereplication raised credited depth 2.6x at the median (max 5.8x) and still left
+  875_PPQYX0519D_HS at 1.32x and `not_detected` in all four observations.
+- **Catalogue redundancy** (raw 1.35 M-contig catalogue, sampled): 86.5% of bases also sit on
+  another contig, median contig has 99.75% of its 31-mers elsewhere, median 31-mer on 10
+  contigs, **49.7% of contigs have no unique 150 bp window anywhere**. NOTE: measured on the
+  raw catalogue, not on `sbr_derep.fa`, which is what the deep run maps against. Re-profile
+  before quoting.
+- **The element has 140 carriers in the catalogue**, not the 28 of the published pair list
+  (117 at >=50% of the 2,194 bp element, 83 at >=90%); 115 were never compared. 140 is a floor,
+  since at 99% identity only about three quarters of 31-mers survive intact.
+- **Host consensus.** Of 88,737 shared classes, 60.7% agree at phylum or deeper (39.3%
+  domain-only); with `--informative-rank phylum` that becomes 89.2%, and with `--min-assigned 2`
+  on top 82.7%. Report as the bracket **61-83%**. `--min-assigned 2` barely bites: only 195
+  classes have fewer than two classified candidates, so the agreement is between independent
+  contigs.
+- **mphA specifically**: of the 140 carriers' 1,181 junction classes, 726 (61.5%) have no
+  informative consensus, 178 (15.1%) domain only, **277 (23.5%) phylum or deeper** -- five times
+  less resolvable than a typical class here. Of the 277: **187 Myxococcota** (Polyangia 144,
+  Myxococcota A 36, Polyangiales 7), 58 Pseudomonadota, 32 unnamed.
+- **GTDB split**: `Myxococcota` and `Myxococcota A` are two phyla post-r214, so a class holding
+  both disagrees at phylum and collapses to domain. Our resolution is *suppressed* relative to
+  Brown et al.'s single phylum; `--merge-gtdb-suffixes` is the comparison-to-2024 reading and
+  is off by default, because a GTDB split is a real distinction.
+- **The lineage filter was the blocker, not depth or redundancy.** On the mmseqs catalogue:
+  945 refined candidates, minus 867 `lineage_same` and 77 `lineage_unresolved`, leaves **1**.
+  `ambiguous_host` touched exactly one event. On the greedy catalogue `lineage_same` falls to
+  16 of 51 and `lineage_unresolved` becomes 61% of what is left: the binding constraint moved
+  from redundancy to taxonomy coverage.
+- **The sequence gate** (`tools/event_contig_overlap.py`, `excess_ratio` = shared k-mers over
+  the pair's own summed region length): median 0.99 over the 32 not_same events, 29 of 32 at
+  or below 2. `discordant` gives 1 event, `not_same` 32, `sequence` 31 (2 tier A). The gate
+  removed 5 genome-sharers. **12 of the 16 `lineage_same` events share a lineage but not a
+  genome** -- candidate within-lineage transfer the filter removes by construction.
+- **Dereplication**: single-linkage k-mer clustering chains catastrophically (largest group
+  12,039 contigs at containment 0.4) and was replaced by greedy coverage with junction top-up,
+  which keeps 100% of junction classes at every novelty for about 10% extra contigs. Greedy at
+  novelty 0.2 cut candidate events 5.3x while cutting contigs only 1.8x, because candidates come
+  from contig *pairs*. Cost recorded: 1188_EWOJK0017V_HS was `present` in 3 of 4 observations
+  and was folded into a representative detected in none, losing 45 segments. Representatives
+  are chosen by length; detectability is unknowable at derep time.
+
+### Positions that were wrong and were corrected
+
+Kept because the wrong version is the one that comes back.
+
+1. **mphA is "cannot evaluate", not "refuted".** 146_TBBIJ6883B_HS is the predicted **donor**,
+   not a candidate recipient. The recipients are not individually resolvable, so the published
+   transfer is neither confirmed nor contradicted by this run.
+2. **"Abundant but unattributable" recipients: no.** The MAPQ-0 check was designed to show
+   redundant contigs holding high tied depth; median q0 is 0.99x. There was never much to lose.
+3. **"Pooling destroys the in situ contrast": no.** Segments changing state were 115,364 under
+   pool against 115,655 under block_absent. The flat call count was the lineage filter.
+4. **The hardcoded `--max_overlap 1` was not a silent bug.** Of 182 removed pairs touching an
+   mphA carrier the median ORF fraction is exactly 1.00 -- pure containment. Keep it at 1.0 for
+   complex communities; the pairs a 0.9 threshold would remove have a median of 17 unshared
+   ORFs, which is strain variation and exactly where within-lineage HGT would live.
+5. **Dereplication was pursued for about four hours as a route to more calls.** It is reference
+   hygiene: it did not make a single mphA receiver detectable, and the power arithmetic said so
+   in advance.
+
+### Claims on the record that are NOT verified
+
+- `ev0001_rec_pAR`, a 277,871 bp contig named like a spike-in fixture, is in the SBR catalogue
+  and in 3 of the 32 events. Flagged repeatedly, **never checked**. This is a data-integrity
+  question if it is real: `grep -c '^>ev0001' results/detect/sbr_greedy.fa`.
+- The deck's funnel (1.48 M -> 15,445 -> 655 -> 50 -> 0) predates block_absent, pool and greedy
+  and was never re-derived.
+- `tools/derep_loss.py` has never been run, so "up to 40% of a removed contig's sequence leaves
+  the catalogue before detect" is unmeasured.
+- The ~77% Myxococcota share after folding unnamed species is an extrapolation from
+  catalogue-wide genus counts, not from the 32 classes.
+- Why Brown pair 146_TBBIJ6883B_HS x 614_BKBAA7920Q has `in_catalogue 1, n_events 0` is still
+  unexplained; the ORF filter was ruled out.
+- Region-taxonomy reuse being unsafe is asserted, not tested.
+- `lambda = 0` at shared junctions on contigs at depth 80 (`flank_depth` is MAPQ-filtered while
+  `contig_depth` is not): `p_miss` stays safe at 1, but the carrier-fraction model dies silently.
+  A lambda = NA fix plus a MAPQ-0 flank depth was offered three times and never built.
+
+### The run that would close the mphA case
+
+A class-level time course of the 187 Polyangia junctions **across all samples, not only the six
+deep ones**: one of those classes with no reads early and reads later is a transfer into a named
+group, during these weeks, in this reactor. Named repeatedly as the decisive run; not done.
+
 ## Working on the code
 
 - Code, unit tests, simulations and dry runs run locally. Real runs (GTDB taxonomy, full
