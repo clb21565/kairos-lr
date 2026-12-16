@@ -14,6 +14,12 @@ A pair sharing a genome sits far above it. On the 28 mphA pair-list contigs the 
 with its partners, which was the element and nothing more, while copies of one organism shared
 60-97%.
 
+The bare fraction is not comparable across events, because it depends on how long the contigs
+are: a 2 kb element on a 6 kb contig is a third of it and still only the element. Give
+--segments and the question is asked properly -- shared sequence against the event's OWN region
+length. excess_ratio near 1 means the pair shares the region and nothing else, whatever the
+contigs' lengths; 3 means they share three times the region they were called on.
+
 Exact k-mer sets, no sketching: an event list names tens of contigs, not a catalogue.
 
     python tools/event_contig_overlap.py --events insitu_events.tsv \
@@ -46,6 +52,12 @@ def parse_args(argv=None):
     p.add_argument("--threshold", type=float, default=0.5,
                    help="shared_frac_smaller above this means the pair shares a genome, not an "
                         "element (default 0.5)")
+    p.add_argument("--segments", default="",
+                   help="segments.tsv, to compare the shared sequence with the event's own "
+                        "region length (excess_ratio) instead of with the whole contig")
+    p.add_argument("--max-excess", type=float, default=2.0,
+                   help="excess_ratio above this means more than the region is shared "
+                        "(default 2.0); used instead of --threshold when --segments is given")
     p.add_argument("--recipient-col", default="recipient_contig")
     p.add_argument("--donor-col", default="donor_contig")
     return p.parse_args(argv)
@@ -76,7 +88,7 @@ def main(argv=None):
         sys.exit("no event contig is in the catalogue -- is it the one the events were called on?")
 
     rows = []
-    for _, e in ev.iterrows():
+    for idx, e in ev.iterrows():
         r, d = e[a.recipient_col], e[a.donor_col]
         if r not in sets or d not in sets:
             continue
@@ -84,6 +96,7 @@ def main(argv=None):
         nr, nd = max(len(sets[r]), 1), max(len(sets[d]), 1)
         smaller = min(nr, nd)
         rows.append({
+            "_ev": idx,
             "event_id": e.get("event_id", ""),
             "recipient_contig": r, "donor_contig": d,
             "len_recipient": lens[r], "len_donor": lens[d],
@@ -97,7 +110,24 @@ def main(argv=None):
 
     out = pd.DataFrame(rows)
     out["share_genome"] = out.shared_frac_smaller > a.threshold
-    out = out.sort_values("shared_frac_smaller", ascending=False)
+
+    if a.segments:
+        seg = pd.read_csv(a.segments, sep="\t", dtype={"segment_id": str})
+        need = {"segment_id", "shared_start", "shared_end"}
+        if not need <= set(seg.columns):
+            sys.exit(f"{a.segments}: needs {', '.join(sorted(need))}")
+        length = dict(zip(seg.segment_id, (seg.shared_end - seg.shared_start).abs()))
+        have = [c for c in ("recipient_segment", "donor_segment") if c in ev.columns]
+        if not have:
+            sys.exit(f"{a.events}: no recipient_segment/donor_segment column to size the region")
+        sizes = ev[have].map(lambda x: length.get(str(x))).max(axis=1)
+        out["region_bp"] = out["_ev"].map(sizes)
+        kept = out.region_bp.notna() & (out.region_bp > a.k)
+        out.loc[kept, "excess_ratio"] = (
+            out.loc[kept, "shared_kmers"] / (out.loc[kept, "region_bp"] - a.k + 1)).round(2)
+        out["share_genome"] = out.excess_ratio > a.max_excess
+    out = out.drop(columns=["_ev"]).sort_values("excess_ratio" if "excess_ratio" in out else "shared_frac_smaller",
+                          ascending=False)
     if a.out:
         out.to_csv(a.out, sep="\t", index=False)
 
@@ -106,10 +136,20 @@ def main(argv=None):
     sys.stderr.write(
         f"{n} events with both contigs in the catalogue\n"
         f"  shared fraction of the smaller contig: median {out.shared_frac_smaller.median():.3f}, "
-        f"p90 {out.shared_frac_smaller.quantile(0.9):.3f}, max {out.shared_frac_smaller.max():.3f}\n"
-        f"  share a genome (> {a.threshold}): {g} ({g / n:.1%}) -- two assemblies of one organism, "
-        f"not a transfer\n"
-        f"  share only an element: {n - g} ({(n - g) / n:.1%})\n")
+        f"p90 {out.shared_frac_smaller.quantile(0.9):.3f}, max {out.shared_frac_smaller.max():.3f}\n")
+    if "excess_ratio" in out:
+        e = out.excess_ratio.dropna()
+        sys.stderr.write(
+            f"  shared sequence over the event's own region: median {e.median():.2f}x, "
+            f"p90 {e.quantile(0.9):.2f}x, max {e.max():.2f}x"
+            + (f" ({len(out) - len(e)} events could not be sized)\n" if len(e) < len(out) else "\n")
+            + f"  share more than the region (> {a.max_excess}x): {g} ({g / n:.1%})"
+              " -- two assemblies of one organism, not a transfer\n")
+    else:
+        sys.stderr.write(
+            f"  share a genome (> {a.threshold}): {g} ({g / n:.1%}) -- two assemblies of one "
+            "organism, not a transfer\n")
+    sys.stderr.write(f"  share only the region: {n - g} ({(n - g) / n:.1%})\n")
     if a.out:
         sys.stderr.write(f"wrote {a.out}\n")
     return 0

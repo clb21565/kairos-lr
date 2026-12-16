@@ -132,3 +132,85 @@ def test_column_names_can_be_given(tmp_path):
     eo.main(["--events", ev, "--catalogue", fa, "--out", str(out),
              "--recipient-col", "contig1", "--donor-col", "contig2"])
     assert len(pd.read_csv(out, sep="\t")) == 1
+
+
+# ── against the event's own region, not the whole contig ────────────────────────────────────
+
+def segments(tmp_path, rows):
+    p = tmp_path / "seg.tsv"
+    pd.DataFrame(rows).to_csv(p, sep="\t", index=False)
+    return str(p)
+
+
+def test_a_short_contig_pair_is_not_condemned_by_its_length(tmp_path, capsys):
+    """2 kb shared on a 6 kb contig is a third of it -- and exactly the region, so it is fine."""
+    rng = random.Random(10)
+    element = seq(2000, rng)
+    contigs = {"recipient": seq(4000, rng) + element, "donor": seq(4000, rng) + element}
+    fa, ev = write(tmp_path, contigs, [{"event_id": "EV1", "recipient_contig": "recipient",
+                                        "donor_contig": "donor", "recipient_segment": "SG1",
+                                        "donor_segment": "SG2"}])
+    seg = segments(tmp_path, [{"segment_id": "SG1", "shared_start": 4000, "shared_end": 6000},
+                              {"segment_id": "SG2", "shared_start": 4000, "shared_end": 6000}])
+    out = tmp_path / "o.tsv"
+    eo.main(["--events", ev, "--catalogue", fa, "--segments", seg, "--out", str(out)])
+    d = pd.read_csv(out, sep="\t")
+    assert d.shared_frac_smaller[0] > 0.3          # a third of the contig: the old rule worries
+    assert 0.9 < d.excess_ratio[0] < 1.2           # but it is exactly the region
+    assert not d.share_genome[0]
+    assert "over the event's own region" in capsys.readouterr().err
+
+
+def test_sharing_far_more_than_the_region_is_caught(tmp_path):
+    rng = random.Random(11)
+    g = seq(20000, rng)
+    contigs = {"recipient": g[:16000], "donor": g[3000:]}
+    fa, ev = write(tmp_path, contigs, [{"recipient_contig": "recipient", "donor_contig": "donor",
+                                        "recipient_segment": "SG1", "donor_segment": "SG2"}])
+    seg = segments(tmp_path, [{"segment_id": "SG1", "shared_start": 0, "shared_end": 2000},
+                              {"segment_id": "SG2", "shared_start": 0, "shared_end": 2000}])
+    out = tmp_path / "o.tsv"
+    eo.main(["--events", ev, "--catalogue", fa, "--segments", seg, "--out", str(out)])
+    d = pd.read_csv(out, sep="\t")
+    assert d.excess_ratio[0] > 5                   # 13 kb shared where the region is 2 kb
+    assert d.share_genome[0]
+
+
+def test_the_region_joins_to_the_right_event(tmp_path):
+    """Events are dropped when a contig is missing, so output rows are not event rows."""
+    rng = random.Random(12)
+    el = seq(2000, rng)
+    contigs = {"a": seq(9000, rng) + el, "b": seq(9000, rng) + el}
+    fa, ev = write(tmp_path, contigs,
+                   [{"recipient_contig": "a", "donor_contig": "gone",
+                     "recipient_segment": "SG9", "donor_segment": "SG9"},
+                    {"recipient_contig": "a", "donor_contig": "b",
+                     "recipient_segment": "SG1", "donor_segment": "SG1"}])
+    seg = segments(tmp_path, [{"segment_id": "SG9", "shared_start": 0, "shared_end": 50},
+                              {"segment_id": "SG1", "shared_start": 9000, "shared_end": 11000}])
+    out = tmp_path / "o.tsv"
+    eo.main(["--events", ev, "--catalogue", fa, "--segments", seg, "--out", str(out)])
+    d = pd.read_csv(out, sep="\t")
+    assert len(d) == 1 and d.region_bp[0] == 2000   # SG1's, not the dropped event's SG9
+    assert 0.9 < d.excess_ratio[0] < 1.2
+
+
+def test_a_segments_file_without_the_columns_is_refused(tmp_path):
+    rng = random.Random(13)
+    el = seq(2000, rng)
+    contigs = {"a": seq(9000, rng) + el, "b": seq(9000, rng) + el}
+    fa, ev = write(tmp_path, contigs, [{"recipient_contig": "a", "donor_contig": "b",
+                                        "recipient_segment": "SG1", "donor_segment": "SG1"}])
+    seg = segments(tmp_path, [{"segment_id": "SG1", "foo": 1}])
+    with pytest.raises(SystemExit):
+        eo.main(["--events", ev, "--catalogue", fa, "--segments", seg])
+
+
+def test_events_without_a_segment_column_are_refused_when_sizing(tmp_path):
+    rng = random.Random(14)
+    el = seq(2000, rng)
+    contigs = {"a": seq(9000, rng) + el, "b": seq(9000, rng) + el}
+    fa, ev = write(tmp_path, contigs, [{"recipient_contig": "a", "donor_contig": "b"}])
+    seg = segments(tmp_path, [{"segment_id": "SG1", "shared_start": 0, "shared_end": 10}])
+    with pytest.raises(SystemExit):
+        eo.main(["--events", ev, "--catalogue", fa, "--segments", seg])
