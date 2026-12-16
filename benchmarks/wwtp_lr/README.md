@@ -65,10 +65,11 @@ old table describes different regions; it is also only a few thousand sequences.
 ## Before running
 
 ```bash
-bash benchmarks/wwtp_lr/build_catalogue.sh
+sbatch slurm/wwtp_lr_catalogue.sbatch
 ```
 
-That concatenates the two myloasm assemblies into `results/catalogues/aalborg_w.fa` (contigs
+That is a batch job, not a login-node one: the assemblies are large and filtering them is a
+full pass over each. It concatenates the two myloasm assemblies into `results/catalogues/aalborg_w.fa` (contigs
 below `MINLEN`, default 2000 bp, dropped) and the two `<sample>_assembly.assignRes2.tsv` into
 `aalborg_w.contig_taxonomy.tsv`. `RESULT` (default `~/projects/kairos-lr/kairos-lr/result`) is
 the directory holding one subdirectory per sample; set `FASTA_DIRS` if the assembly FASTA is not
