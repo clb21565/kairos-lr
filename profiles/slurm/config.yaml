@@ -28,6 +28,16 @@ set-resources:
     mem_mb: 128000
   derep_catalogue:
     mem_mb: 128000
+  # derep.tool: kmer picks a different rule, which fell through to default-resources (16 G)
+  # and was OOM-killed on the 22 GB Aalborg West catalogue. tools/kmer_derep.py holds the
+  # covered-hash set and the hash -> contig index in memory, so its cost is the number of
+  # sketch hashes, i.e. catalogue bp / derep.scale -- not the contig count. Raise derep.scale
+  # before raising this further: at scale 50 a 22 Gbp catalogue sketches to ~440 M hashes and
+  # no sane allocation holds the index, while scale 200 brings it to ~110 M and about 30 G.
+  # Single-threaded, so it gets no extra CPUs.
+  derep_catalogue_kmer:
+    mem_mb: 250000
+    runtime: 1440
   taxonomy_contigs:
     mem_mb: 650000     # GTDB mmseqs taxonomy; 350G was too small
     runtime: 4320

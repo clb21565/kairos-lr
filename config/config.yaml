@@ -78,6 +78,10 @@ derep:
   # kmer
   k: 31
   scale: 50                 # one k-mer in this many is sketched; finer judges shorter contigs
+                            # but costs memory: kmer_derep holds one entry per sketch hash, so
+                            # a catalogue's footprint is its bp divided by this. Past a few Gbp
+                            # raise it (22 Gbp needs ~200); a contig under scale x min_sketch bp
+                            # is then kept unjudged rather than folded.
   novelty: 0.1              # keep a contig when this fraction of its content is new
 
 

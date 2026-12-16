@@ -51,6 +51,12 @@ derep:
   enabled: true
   tool: kmer                  # containment merged 1 of 42,972 event-bearing contigs on the SBR
   novelty: 0.1                # catalogue; greedy coverage reaches the mutually overlapping case
+  # kmer_derep keeps one entry per sketch hash in memory, so its footprint is catalogue bp
+  # divided by this. This catalogue is ~22 Gbp: the default 50 sketches it to ~440 M hashes and
+  # was OOM-killed, 200 gives ~110 M and about 30 G. The cost of a coarser sketch is that a
+  # contig needs scale x min_sketch bp (here ~1 kb) before derep will judge it at all; shorter
+  # ones are kept as they are, which is the safe direction -- kept, never wrongly folded.
+  scale: 200
 
 assess:
   long_read_presets:
