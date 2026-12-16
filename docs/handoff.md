@@ -131,6 +131,18 @@ paper in Q1 2027, (3) in parallel, scale to the plant-wide catalogue.
 - **No duplicate marking** in assess.
 - **`call.contig_breadth_ratio`** never binds with the defaults (0.5 × (1 − e^−d) < 0.5).
 - **Region groups "exploding"** in get_hgt's union-find grouping: known, shelved.
+- **Classify the junction flank, not the whole contig** (enhancement, shelved 2026-12-15:
+  logical but a new rule and a lot of compute). Taxonomy is called per contig, so a contig that
+  is largely mobile element is classified by the element rather than by its host. Measured on
+  the mphA element's 140 carriers: 15% have under 500 bp that is not the element, 60% under
+  2 kb, 17 are at least 80% element, and only 66 of 140 have a taxonomy row at all. Their
+  junction classes resolve to domain only in 96.8% of cases, against 39% catalogue-wide. The
+  host lives in the chromosomal flank beyond the element, so extracting that flank per junction
+  and classifying it is the measurement that would name a host; where the flank is a few
+  hundred bp it would fail honestly instead of returning a confident domain. Cost: flank
+  extraction per junction plus a second taxonomy pass. The same quantity is what a long read
+  spanning element + unique flank gives directly in one observation, so the long-read work may
+  reach it first and more cheaply.
 
 ## Working on the code
 

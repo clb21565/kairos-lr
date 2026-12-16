@@ -1,0 +1,74 @@
+# Paired long-read influent and activated sludge, 24-hour composites, one sampling.
+#
+# THE QUESTION IS NOT THE USUAL ONE. There is no time series, so nothing can be shown to have
+# appeared during an interval. call.order_by: compartment asks instead: is this element in the
+# influent on one organism, and in the sludge joined to a different organism, and not in the
+# influent joined to that one? That is a hypothesis about where an element came from -- credible
+# enough to follow up, never evidence that a transfer happened in the reactor. Every event
+# carries order_by so the claim travels with the row.
+#
+# What the composites give and do not give. Influent and sludge composites are contemporaneous,
+# not before-and-after: the influent is the source population the sludge is continuously exposed
+# to, averaged over a full day rather than caught in a grab, so diel swings and slug loads are
+# smoothed. But solids are retained for days to weeks while water passes in hours, so the sludge
+# integrates far more influent than one day's sample represents. An element found in a sludge
+# host may have arrived weeks ago, or from something this sampling missed.
+#
+# The failure to watch for is power, not direction. The two compartments differ enormously in
+# biomass, so an organism rare in the influent and abundant in the sludge reports `absent`
+# upstream for want of reads, and that reads exactly like an acquisition. Detectable immigration
+# is already excluded -- anything present in the influent is not new -- but the undetectable kind
+# is not. Every event reports prev_lam and prev_p_miss: the expected spanning reads at the
+# recipient's junction IN THE INFLUENT, and the chance of seeing none if it were carried there.
+# A tier A event with prev_lam below call.min_reads is an absence nobody could have detected.
+# Read that column before believing any row.
+#
+#   EXTRA_CONFIG=benchmarks/wwtp_lr/config.yaml sbatch slurm/kairos_driver.sbatch detect assess call
+#
+# Build the catalogue first:  bash benchmarks/wwtp_lr/build_catalogue.sh
+# Contig names are already sample-prefixed (AAAS11_u7146749ctg), so the two assemblies
+# concatenate into a catalogue with unique names and the earlier run's taxonomy joins onto
+# it directly. build_catalogue.sh also concatenates the two per-sample *_contigs.tsv into the
+# table contig_taxonomy points at -- the catalogue holds both assemblies, so the taxonomy
+# must too.
+catalogue: results/catalogues/aalborg_w.fa   # benchmarks/wwtp_lr/build_catalogue.sh
+catalogue_name: aalborg_w
+samples: benchmarks/wwtp_lr/samples.tsv
+call_dir: results/call_aalborg_w
+
+# Contig taxonomy from the earlier long-read run, rather than assigning the whole catalogue
+# against GTDB again -- the expensive part of detect, and the only part of that run reused here.
+# It is keyed on contig names, so it survives everything else having changed: rows for contigs
+# this catalogue does not have are dropped, contigs the table does not have come out
+# unclassified, and the log says what fraction matched. If that fraction is low the catalogue is
+# not the one the table was built from, and the lineage filter would be working on very little.
+# Region taxonomy still runs: region names come from the detect run that made them, so an old
+# table describes different regions. It is a few thousand sequences, not 1.35 million.
+contig_taxonomy: results/catalogues/aalborg_w.contig_taxonomy.tsv
+
+derep:
+  enabled: true
+  tool: kmer                  # containment merged 1 of 42,972 event-bearing contigs on the SBR
+  novelty: 0.1                # catalogue; greedy coverage reaches the mutually overlapping case
+
+assess:
+  long_read_presets:
+    ont: lr:hq                # R10.4 / Q20+; use map-ont for older chemistry, map-hifi for HiFi
+
+call:
+  order_by: compartment
+  compartment_order: [INF, AS]
+  prior_compartments: [INF]
+  observed_compartments: [AS]
+  # A long read spanning the element into unique host flank names the host by itself, which is
+  # what the short-read SBR data could never do. One such read is far stronger evidence than one
+  # short read, so the short-read defaults are the wrong bar here. Raise min_reads if coverage
+  # turns out to be high.
+  min_reads: 2
+  min_boundaries: 1           # one read can cover a whole junction; 2 excludes contig-end regions
+  ambiguous_host: resolve     # name the host taxon where the contig cannot be named
+  host_min_rank: p
+  lineage_filter: discordant
+  use_taxonomy: true
+
+align_tmpdir: /tmp/kairos

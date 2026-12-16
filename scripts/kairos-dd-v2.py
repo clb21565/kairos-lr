@@ -6,6 +6,7 @@ import argparse
 parser=argparse.ArgumentParser(description='| kairos derep-detect | dereplicate contigs based on open reading frames and generate dereplicated overlaps')
 parser.add_argument("--max_overlap",type=float,default=1,required=False,help="maximum proportion of shared orfs to consider two contigs as duplicates")
 parser.add_argument("--minimum_orfs",type=int,default=2,required=False,help="minimum number of orfs to submit contig to context analysis")
+parser.add_argument("--min_unshared_orfs",type=int,default=0,required=False,help="also call a pair duplicates when the smaller contig has at most this many orfs of its own. A count, not a proportion, so a short contig is not judged more harshly than a long one for the same amount of distinct content. 0 (default) is exactly --max_overlap 1 and changes nothing")
 parser.add_argument("--input_clust_file",type=str,required=True,help="Input cluster tsv file of form: cluster_rep cluster_member")
 parser.add_argument("--coords_file",type=str,required=True,help="Input ORF coordinates from bash to integrate into cluster df")
 parser.add_argument("--out_prefix", type=str,default="DerepDetect", required=False,help="output file prefix")
@@ -23,7 +24,7 @@ coords=pd.read_csv(args.coords_file,sep="\t",header=None,names=["orf","start","e
 contigMD=pd.read_csv(args.contigMD,sep="\t",header=None,names=["contig","length","offset","linebases","linewidth"])
 contigMD=contigMD[["contig","length"]]
 
-def extractDeduplicatedOverlaps(protein_clusters,minORFs,maxPercentShared):
+def extractDeduplicatedOverlaps(protein_clusters,minORFs,maxPercentShared,minUnsharedORFs=0):
     protein_clusters.columns=["cluster_rep","cluster_member"]
     protein_clusters["memberContig"]=protein_clusters['cluster_member'].apply(lambda r: '_'.join(r.split('_')[:-1]))
     protein_clusters["repContig"]=protein_clusters['cluster_rep'].apply(lambda r: '_'.join(r.split('_')[:-1]))
@@ -63,10 +64,17 @@ def extractDeduplicatedOverlaps(protein_clusters,minORFs,maxPercentShared):
     ORFs["contig_pair"]=ORFs["contig1"]+"_AND_"+ORFs["contig2"]
     overlaps=pd.merge(overlaps,ORFs[["contig1","contig2","identical_orf_position_contig1","identical_orf_position_contig2"]],how="left",left_on=["contig1","contig2"],right_on=["contig1","contig2"])
     # produce overlap data frame for gene sharing analysis:
-    deduplicated_overlaps=overlaps[overlaps["co_occur_cts"]<maxPercentShared*overlaps["smallest_contig_orfCts"]]#Dataframe containing instances where non-duplicate level overlaps are occurring between contigs. The contigs1/2 may be redundant with respect to the entire set of input; that is sorted out through representative selection below.
-    
-    # deduplicate duplicate-level tigs. 
-    redundant_tigs=overlaps[overlaps["co_occur_cts"]>=maxPercentShared*overlaps["smallest_contig_orfCts"]]
+    # A pair is duplicate-level when it shares at least maxPercentShared of the smaller contig's
+    # orfs, or when the smaller contig has at most minUnsharedORFs orfs the pair does not share.
+    # The second is a count rather than a proportion: "fewer than two genes of its own" says the
+    # same thing about a 4-orf contig and a 400-orf one, while a proportion removes short contigs
+    # for being short. At the defaults (1 and 0) the two conditions coincide and nothing changes.
+    is_duplicate=(overlaps["co_occur_cts"]>=maxPercentShared*overlaps["smallest_contig_orfCts"]) | \
+                 ((overlaps["smallest_contig_orfCts"]-overlaps["co_occur_cts"])<=minUnsharedORFs)
+    deduplicated_overlaps=overlaps[~is_duplicate]#Dataframe containing instances where non-duplicate level overlaps are occurring between contigs. The contigs1/2 may be redundant with respect to the entire set of input; that is sorted out through representative selection below.
+
+    # deduplicate duplicate-level tigs.
+    redundant_tigs=overlaps[is_duplicate]
     
     # accounting
     ContigsWithOverlaps=pd.concat([overlaps["contig1"],overlaps["contig2"]]).unique() # Contigs with orfs shared by other contigs. 
@@ -159,7 +167,7 @@ def clusterTigs(redundant_tigs):
 
 PCs=pd.read_csv(args.input_clust_file,sep="\t",header=None)
 
-deduplicated_overlaps_OUT,redundant_tigs_OUT,overlap_summary=extractDeduplicatedOverlaps(PCs,args.minimum_orfs,args.max_overlap)
+deduplicated_overlaps_OUT,redundant_tigs_OUT,overlap_summary=extractDeduplicatedOverlaps(PCs,args.minimum_orfs,args.max_overlap,args.min_unshared_orfs)
 
 output_clusters,clust_summary=clusterTigs(redundant_tigs_OUT)
 

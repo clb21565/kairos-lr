@@ -95,17 +95,33 @@ Edit `config/config.yaml`. The essentials:
 |---|---|
 | `catalogue` | catalogue FASTA |
 | `samples` | sample sheet (empty: detect only) |
+| `derep.enabled`, `derep.tool` | optional whole-contig dereplication before detect. `results/detect/<name>.derep/clusters.tsv` maps input contigs to representatives either way |
+| `derep.min_seq_id`, `derep.coverage`, `derep.cov_mode`, `derep.method` | `tool: mmseqs` (default): one contig contained in another; defaults = original kairos (0.99 identity, 0.6 coverage of the shorter contig). Below `coverage: 1.0` a removed contig can take sequence of its own out of the catalogue before detect runs -- `tools/derep_loss.py` measures how much |
+| `derep.k`, `derep.scale`, `derep.novelty` | `tool: kmer`: keep a contig when `novelty` of its content is not in the reference yet. Folds the contained case too, and merges the mutually overlapping copies containment cannot reach (on the SBR catalogue mmseqs merged 1 of 42,972 event-bearing contigs). Single threaded |
+| `contig_taxonomy` | an mmseqs `assignRes` table from an earlier run, used instead of assigning the whole catalogue against GTDB again. Filtered to this catalogue's contigs, with the match rate reported, so a table from the wrong catalogue fails loudly. Region taxonomy still runs: region names come from the detect run that made them |
+| `max_overlap` | a contig pair is redundant, and is dropped before regions are called, when it shares this fraction of the SMALLER contig's ORF clusters. Default 1.0 (what kairos has always run) removes only a pair whose smaller contig is wholly inside the larger -- the ORF-level twin of `derep.coverage`. Lower it to catch assemblies of one organism that merely overlap; note a short contig that is only a mobile element shares all of its ORFs with every carrier, so lowering it drops those events too. `<name>.kairos_redundant_overlaps.tsv` lists what was removed |
+| `min_unshared_orfs` | the same judgement as a count: a pair is also redundant when the smaller contig has at most this many ORFs the pair does not share. A count says the same thing about a 4-ORF contig and a 400-ORF one, where a fraction removes short contigs for being short -- on the SBR catalogue the pairs `max_overlap: 0.9` would remove have a median of 17 ORFs of their own. Default 0 is exactly `max_overlap: 1.0` and changes nothing |
+| `call.order_by`, `call.compartment_order` | `timepoint` (default): an event is a change over time. `compartment`: no time series, so the compartments are the order -- for a paired influent/sludge design, `prior: [INF]`, `observed: [AS]`, which must be disjoint. The result is a hypothesis about where an element came from, not evidence it moved during an interval; `order_by` is on every event |
+| `call_dir` | output folder of the call stage (default `results/call`); a second sample set on the same catalogue can use its own and reuse detect |
 | `gtdb_db` | mmseqs-formatted GTDB database (taxonomy, get_hgt, lineage filter). Empty = no taxonomy (toy runs; needs `call.use_taxonomy: false`, `call.lineage_filter: none`) |
 | `features.max_gap`, `features.max_indel` | chaining of alignment pieces into one shared segment |
 | `ripdb`, `mobileog`, `card` | protein databases for annotation (each optional) |
 | `assess.short_aligner` | `strobealign` (default) or `bwa-mem2` |
 | `assess.short_read_length` | read length the strobealign index is built for |
 | `assess.long_read_presets` | minimap2 preset per long `read_type` (`map-ont`, `map-hifi`, `lr:hq`) |
+| `assess.junction_classes`, `assess.junction_class_identity`, `assess.junction_class_max_loci` | count junction windows that occur at several catalogue loci together (default on; ≥ 99% over the full 150 bp window; at most 500 copies listed) |
 | `call.observed_compartments` / `call.prior_compartments` | where recipients are looked for / what counts as seen before (empty = all compartments) |
 | `call.min_reads`, `call.alpha`, `call.absent_fraction` | detection limit: ≥ *k* junction reads per boundary; absent when P(< *k* reads \| carried) ≤ α |
 | `call.min_boundaries`, `call.contig_min_breadth`, `call.contig_breadth_ratio` | present needs this many boundaries (2 = internal regions) and the host contig's own sequence covered |
-| `call.lineage_filter` | `discordant` (default), `not_same` or `none`: which events to keep by recipient/donor lineage |
+| `call.lineage_filter` | `discordant` (default), `not_same`, `sequence` or `none`: which events to keep by recipient/donor lineage; `sequence` also keeps a pair whose lineages cannot be compared when the sequence says they share only their regions |
+| `call.sequence_gate` | measure shared sequence per event (`excess_ratio`) and drop pairs over `max_excess` | `false` |
+| `call.max_excess` | shared sequence over the pair's own regions: above this is a genome, not an element | `2.0` |
+| `call.overlap_k` | k for that measure | `31` |
 | `call.unrefined` | `exclude` (default) or `keep`: events whose segment ends were not placed by alignment |
+| `call.shared_junction` | what a junction shared with other catalogue loci may do: `block_absent` (default, the class count only prevents `absent`), `pool` (it also drives `partial`/`present`) or `ignore` |
+| `call.ambiguous_host` | `resolve` (default), `exclude` or `keep`: events whose recipient junction is also carried by a discordant lineage (or a repeat). `resolve` names the taxon the candidate hosts agree on and keeps the event when it reaches `call.host_min_rank` |
+| `call.host_min_rank` | `p` (default): shallowest rank that counts as placing a transfer in a host |
+| `call.seen` | what counts as present in the in situ rules: `present` (strict, default), `partial` (partial counts too) or `window` (original kairos breakpoint-window rule); for comparison runs |
 
 Every key is documented in the file and validated against `workflow/schemas/`.
 
@@ -140,12 +156,14 @@ Any config key can be overridden on the command line, e.g. `--config catalogue=c
 | `results/assess/<sample>/<sample>.bam` | reads mapped to the catalogue |
 | `results/assess/<sample>/<sample>.breakpoint_counts.tsv` | spanning reads, bridging pairs and flank depth per breakpoint |
 | `results/assess/<sample>/<sample>.empty_site_counts.tsv` | empty-site evidence per empty site |
+| `results/detect/<name>.features/junction_classes.tsv`, `junction_loci.tsv` | breakpoints grouped by junction window copies in the catalogue, and every locus of the shared classes |
+| `results/assess/<sample>/<sample>.junction_class_counts.tsv` | spanning reads per shared junction class, over all its loci |
 | `results/assess/<sample>/<sample>.contig_counts.tsv` | depth and breadth of each event contig's own sequence (contig minus its regions) |
 | `results/assess/<sample>/<sample>.coverage.tsv` | contig coverage and breadth (`samtools coverage`) |
 | `results/call/states.tsv` | present / partial / absent / undetermined per observation and segment, with reads per boundary, contig state, expected reads (λ) and carrier fraction |
 | `results/call/segments.tsv`, `event_segments.tsv` | segment definitions and which segments make up each event |
 | `results/call/insitu_events.tsv` | in situ HGT events: recipient, donor, direction, tier, persistence, lineages and their relation |
-| `results/call/insitu_excluded.tsv` | events removed by the unrefined or lineage filter, with the reason |
+| `results/call/insitu_excluded.tsv` | events removed by the unrefined, lineage or ambiguous-host filter, with the reason |
 
 ## Testing
 

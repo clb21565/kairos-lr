@@ -1,0 +1,9 @@
+# fetched inputs and run outputs
+data/
+reads/
+build/
+build_noempty/
+build_chim/
+stage2/
+chimeras/
+data

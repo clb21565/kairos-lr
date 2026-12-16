@@ -25,6 +25,8 @@ THREADS = config["threads"]
 CATALOGUE = config["catalogue"]
 CAT = config["catalogue_name"]
 DET = f"results/detect/{CAT}"
+# call outputs; set call_dir to keep a second call run (other samples, same catalogue) apart
+CALLDIR = config.get("call_dir") or "results/call"
 
 # ── Samples (only needed for assess / call) ─────────────────────────────────
 SAMPLES = None
@@ -49,6 +51,8 @@ MINSEQID      = config["min_seq_id"]
 MINQUERYCOVER = config["min_cov"]
 MINLEN        = config["minlen"]
 MIN_CONTIG_ORFS = config["min_contig_orfs"]
+MAX_OVERLAP     = config.get("max_overlap", 1.0)
+MIN_UNSHARED    = config.get("min_unshared_orfs", 0)
 
 # ── Region detection parameters ─────────────────────────────────────────────
 # merge_distance: candidate HGT ORFs closer than this (bp) are merged into one region
@@ -76,6 +80,8 @@ FEATURES = config["features"]
 
 # ── Assess parameters (read mapping, count_features.py) ─────────────────────
 ASSESS = config["assess"]
+# shared junction classes (junction_classes.py): on unless assess.junction_classes is false
+JCLASS = bool(ASSESS.get("junction_classes", True))
 
 # ── Call parameters (detect_state.py, insitu.py) ────────────────────────────
 CALL = config["call"]
@@ -93,6 +99,7 @@ regions   = os.path.join(SCRIPTS_DIR, "regions-v2.py")
 get_HGT   = os.path.join(SCRIPTS_DIR, "get_hgt-v2.py")
 build_features = os.path.join(SCRIPTS_DIR, "build_features.py")
 count_features = os.path.join(SCRIPTS_DIR, "count_features.py")
+junction_classes = os.path.join(SCRIPTS_DIR, "junction_classes.py")
 detect_state   = os.path.join(SCRIPTS_DIR, "detect_state.py")
 insitu         = os.path.join(SCRIPTS_DIR, "insitu.py")
 
@@ -139,10 +146,10 @@ def assess_targets():
 def call_targets():
     if SAMPLES is None:
         return []
-    targets = ["results/call/states.tsv"]
+    targets = [f"{CALLDIR}/states.tsv"]
     # in situ calls need every sample placed in time
     if "timepoint" in SAMPLES and (SAMPLES["timepoint"] != "").all():
-        targets.append("results/call/insitu_events.tsv")
+        targets.append(f"{CALLDIR}/insitu_events.tsv")
     return targets
 
 rule all:

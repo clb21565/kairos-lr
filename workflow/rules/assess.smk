@@ -35,8 +35,23 @@ def aligner_index(wc):
 # a fixed allowance for samtools sort (SORT_THREADS x SORT_MEM).
 # Real 4.4 Gbp catalogue (2026-11-02): strobealign index 6.2 B/bp; strobealign and
 # minimap2 align jobs peaked at their 9 and 16 B/bp requests, so align has more headroom.
+# SBR deep (2026-12-13, 1.17 GB catalogue, 6-23 GB gz read files): strobealign align jobs
+# peaked at 21.4-21.6 GiB against a 12 B/bp request (21.7 GiB); one was OOM-killed at 21.6 GiB.
+# Short-read align now requests 20 B/bp (~31 GB here, 2x on the retry).
 SORT_THREADS = 4
 SORT_MEM_MB = int(config["sort_mem_mb"])   # per sort thread
+# Where samtools sort writes its temp files (about the size of the final BAM). Default: next
+# to the BAM. SBR deep 2026-12-14: with temp files on CephFS, sort stopped reading after 33
+# temp files (42 min) while strobealign kept mapping and buffered its SAM output in RAM at
+# ~80 MB/s until OOM-killed, at 31 and 63 GB alike. Point this at node-local disk on clusters
+# with network storage; shell variables such as $TMPDIR are expanded on the node.
+# SBR deep rerun 2026-12-14: with temp files on node-local /tmp the same sample was killed
+# again. In the first run samtools' own memory jumped (4.7 -> 7.9 GiB) at the moment it
+# stopped writing temp files, so the pause is inside samtools sort, whatever the disk.
+# strobealign has no backpressure (it buffers output it cannot write), so the aligner now
+# writes a fast-compressed unsorted BAM (samtools view never pauses) and sorting runs after
+# it. Peak disk in the temp dir: about 2x the final BAM.
+SORT_TMPDIR = config.get("align_tmpdir") or ""
 
 def _cat_mb(input):
     import os
@@ -53,7 +68,7 @@ def align_mem(wc, input, attempt):
     elif ASSESS["short_aligner"] == "bwa-mem2":
         bpb = 12
     else:
-        bpb = 12
+        bpb = 20                         # strobealign: see SBR deep note above
     return _mem(bpb, SORT_THREADS * SORT_MEM_MB + 4000)(wc, input, attempt)
 
 
@@ -106,7 +121,8 @@ rule align:
         bai=f"{ASM}/{{sample}}/{{sample}}.bam.bai"
     params:
         cmd=lambda wc, input, threads: align_command(wc, input, threads),
-        sort_threads=lambda wc, threads: min(threads, SORT_THREADS)
+        sort_threads=lambda wc, threads: min(threads, SORT_THREADS),
+        tmpbase=lambda wc: SORT_TMPDIR or f"{ASM}/{wc.sample}"
     threads: THREADS
     resources:
         mem_mb=align_mem
@@ -114,7 +130,12 @@ rule align:
         "../envs/align.yaml"
     shell:
         """
-        {params.cmd} | samtools sort -@ {params.sort_threads} -m {SORT_MEM_MB}M -T {output.bam}.tmp -o {output.bam} -
+        mkdir -p {params.tmpbase}
+        T=$(mktemp -d {params.tmpbase}/{wildcards.sample}.sort.XXXXXX)
+        trap 'rm -rf "$T"' EXIT
+        {params.cmd} | samtools view -1 -@ {params.sort_threads} -o "$T/unsorted.bam" -
+        samtools sort -@ {params.sort_threads} -m {SORT_MEM_MB}M -T "$T/part" -o {output.bam} "$T/unsorted.bam"
+        rm -f "$T/unsorted.bam"
         samtools index {output.bam}
         """
 
@@ -141,17 +162,21 @@ rule count_features:
         flanks=f"{DET}.features/flanks.bed",
         empty_sites=f"{DET}.features/empty_sites.tsv",
         contigs=f"{DET}.features/contigs.bed",
-        junctions=f"{DET}.features/junctions.fa"
+        junctions=f"{DET}.features/junctions.fa",
+        loci=[f"{DET}.features/junction_loci.tsv"] if JCLASS else []
     output:
         breakpoints=f"{ASM}/{{sample}}/{{sample}}.breakpoint_counts.tsv",
         empty_sites=f"{ASM}/{{sample}}/{{sample}}.empty_site_counts.tsv",
-        contigs=f"{ASM}/{{sample}}/{{sample}}.contig_counts.tsv"
+        contigs=f"{ASM}/{{sample}}/{{sample}}.contig_counts.tsv",
+        classes=[f"{ASM}/{{sample}}/{{sample}}.junction_class_counts.tsv"] if JCLASS else []
     params:
         read_type=read_type,
         overhang=lambda wc: ASSESS["overhang"]["short" if read_type(wc) in SHORT_TYPES else "long"],
         window_half=ASSESS.get("window_half", 75),
         window_min_aligned=ASSESS.get("window_min_aligned", 100),
-        junctions=lambda wc, input: f"--junctions {input.junctions}" if ASSESS["second_pass"] else ""
+        junctions=lambda wc, input: f"--junctions {input.junctions}" if ASSESS["second_pass"] else "",
+        classes=lambda wc, input, output: (f"--junction-loci {input.loci[0]} --out-classes {output.classes[0]}"
+                                           if JCLASS else "")
     conda:
         "../envs/python.yaml"
     shell:
@@ -171,6 +196,7 @@ rule count_features:
         " --window-half {params.window_half}"
         " --window-min-aligned {params.window_min_aligned}"
         " {params.junctions}"
+        " {params.classes}"
         " --out-breakpoints {output.breakpoints}"
         " --out-empty-sites {output.empty_sites}"
         " --out-contigs {output.contigs}"

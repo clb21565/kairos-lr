@@ -1,0 +1,2 @@
+event_id	scenario	element_id	donor	recipient	rank	depth	carrier_frac	donor_depth	rare_depth	carrier_n0	carrier_k	growth_rate	empty_decay
+ev0001	enrichment	IS91	p1b4	p1b9	f	10	1.0	10	0	0.5	30	0.5	0.1

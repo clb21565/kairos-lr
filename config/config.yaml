@@ -20,6 +20,8 @@ catalogue_name: catalogue
 # Sample sheet (TSV) for assess / call; see config/samples.example.tsv.
 # Leave empty to run detect only.
 samples: ""
+call_dir: results/call      # where call writes states and in situ events; a second call run
+                            # (other samples, same catalogue) can keep its own, e.g. results/call_deep
 
 
 # ── Reference databases ─────────────────────────────────────────────────────
@@ -46,6 +48,8 @@ card: /home/bio.aau.dk/se70ol/databases/card/protein_fasta_protein_homolog_model
 # ── General parameters ───────────────────────────────────────────────────────
 threads: 4
 sort_mem_mb: 1024   # samtools sort memory per thread in align (up to 4 sort threads)
+# align_tmpdir: /path/on/node/local/disk   # samtools sort temp files (default: next to the BAM);
+#                                         # use node-local disk when results/ is on network storage
 
 
 # ── ORF clustering (mmseqs easy-cluster) ────────────────────────────────────
@@ -55,10 +59,51 @@ minlen: 1000       # minimum ORF/region length considered
 cluster_method: easy-cluster   # or easy-linclust (much less memory; near-identical clusters at 99% identity)
 mmseqs_split_memory: ""   # e.g. 2G; passed as --split-memory-limit when set (small machines)
 
+# Optional whole-contig dereplication before detect (original kairos derep-detect settings).
+# Representatives become the catalogue; results/detect/<catalogue_name>.derep/clusters.tsv maps
+# every input contig to its representative. Use a new catalogue_name when switching it on.
+derep:
+  enabled: false
+  tool: mmseqs              # mmseqs: one contig contained in another. kmer: one contig adding
+                            # content the reference lacks -- also merges the mutually
+                            # overlapping copies containment cannot reach, and never drops
+                            # sequence it has not already seen elsewhere.
+  # mmseqs
+  method: easy-cluster      # or easy-linclust
+  min_seq_id: 0.99
+  coverage: 0.6             # -c. Below 1.0 a removed contig can keep sequence of its own that
+                            # then leaves the catalogue before detect runs; tools/derep_loss.py
+                            # measures how much.
+  cov_mode: 1               # 1: coverage of the shorter (member) contig, as original kairos
+  # kmer
+  k: 31
+  scale: 50                 # one k-mer in this many is sketched; finer judges shorter contigs
+  novelty: 0.1              # keep a contig when this fraction of its content is new
+
 
 # ── HGT region detection ─────────────────────────────────────────────────────
 # min_contig_orfs: contigs with fewer ORFs are not used by derep-detect
 min_contig_orfs: 3
+contig_taxonomy: ""         # an mmseqs assignRes table from an earlier run, reused instead of
+                            # assigning the whole catalogue against GTDB again. Keyed on contig
+                            # names: rows for contigs this catalogue lacks are dropped, contigs
+                            # the table lacks come out unclassified, and the run says how many
+                            # matched. Region taxonomy is not reusable -- region names come from
+                            # the detect run that made them -- and is cheap anyway.
+max_overlap: 1.0            # a contig pair is redundant, and dropped before regions are
+                            # called, when it shares this fraction of the SMALLER contig's
+                            # ORF clusters. 1.0 (kairos' long-standing value) removes only a
+                            # pair whose smaller contig is wholly inside the larger. Lower it
+                            # to catch assemblies of one organism that merely overlap -- but a
+                            # short contig that is only a mobile element shares all its ORFs
+                            # with every carrier, so lowering it drops those events too.
+min_unshared_orfs: 0        # the same judgement as a count: also redundant when the smaller
+                            # contig has at most this many ORFs the pair does not share. A count
+                            # says the same thing about a 4-ORF contig and a 400-ORF one, where
+                            # a fraction removes short contigs for being short. 0 is exactly
+                            # max_overlap 1.0 and changes nothing. Useful in simple communities,
+                            # where near-identical assemblies are redundancy rather than strain
+                            # variation worth keeping.
 # merge_distance: candidate HGT ORFs closer than this (bp) are merged into one region
 merge_distance: 1000
 # edge_padding: regions within this distance (bp) of a contig end are edge regions
@@ -103,6 +148,13 @@ assess:
   empty_tolerance: 50             # bp an alignment break may sit from the empty-site junction
   second_pass: true               # short reads: realign clipped/unmapped reads near segment ends to
                                   # the empty-site sequences (split-read evidence for strobealign)
+  junction_classes: true          # junction windows (+-window_half bp) found at several catalogue loci
+                                  # are counted together at all their loci, ties included (the
+                                  # windows are identical, so reads cannot say which copy): no read
+                                  # is lost to a copy elsewhere (junction_classes.py; original kairos
+                                  # dereplicated its windows for the same reason)
+  junction_class_identity: 0.99   # identity of a full-length window hit that counts as a copy
+  junction_class_max_loci: 500    # copies listed per window; more: class status repeat
 
 
 # ── Call: detection states and in situ events ───────────────────────────────
@@ -121,16 +173,52 @@ call:
                             # of the contig's breakpoint windows have a read (not used in calls)
   alpha: 0.05               # absent if P(fewer than k reads | carried) <= alpha
   absent_fraction: 1.0      # carrier fraction an absent call rules out (1.0 = whole host population)
+  order_by: timepoint       # what puts one observation before another. timepoint: the usual in
+                            # situ question, did this appear over time. compartment: there is no
+                            # time series, so the compartments are the order -- for a paired
+                            # influent/sludge design, with disjoint prior/observed. The claim is
+                            # then where an element came from, a hypothesis, not evidence that it
+                            # moved during an interval.
+  compartment_order: []     # with order_by: compartment, earliest first, e.g. [INF, AS]
+                            # (empty = the prior compartments, then the rest)
   observed_compartments: []    # compartments where recipients are looked for (empty = all), e.g. [INF]
   prior_compartments: []       # compartments that count as having seen a contig (empty = all), e.g. [INF, EFF]
   use_taxonomy: true        # add contig lineages and the discordant rank to in situ events (needs GTDB)
   lineage_filter: discordant  # discordant: keep events whose contigs differ at some rank (default);
+  # sequence: also keep pairs whose lineages cannot be compared, when their contigs
+  # share no more than max_excess times their own regions. Needs the catalogue.
+  sequence_gate: false   # measure shared sequence per event (excess_ratio) and drop pairs over max_excess
+  max_excess: 2.0        # shared sequence over the pair's own regions: above this is a genome, not an element
+  overlap_k: 31          # k for that measure
+
                               # not_same: also keep unclassified / unresolved pairs; none: keep all.
                               # Same-lineage events are never HGT. Needs use_taxonomy unless none.
   unrefined: exclude        # events whose shared segment could not be aligned (events.tsv refined
                             # False) have breakpoints at ORF ends, usually inside shared sequence, so
                             # junction reads there prove nothing. exclude: report them only in
                             # insitu_excluded.tsv (reason unrefined); keep: call them like the rest
+  shared_junction: block_absent  # a junction window that occurs at several catalogue loci
+                            # (assess.junction_classes) loses its reads to the other copies, so the
+                            # segment's own count can be 0 while the junction is in the sample.
+                            # block_absent (default): the class count only keeps the segment from
+                            # being called absent; partial/present still need its own reads.
+                            # pool: the class count replaces the segment's own count, so it can also
+                            # make a segment partial or present -- the junction is then shown to be
+                            # in the sample but not which contig carries it. ignore: classes are
+                            # reported (n_span_class, junction_loci) but change no state
+  ambiguous_host: resolve   # with junction classes: events whose recipient junction is also carried
+                            # by a contig of a discordant lineage (or a repeat) cannot be placed in
+                            # one contig. resolve (default): name the taxon every candidate host
+                            # agrees on and keep the event when that reaches host_min_rank, in
+                            # recipient_host_rank/_taxon -- contigs that disagree about which one
+                            # often agree about what organism (61% of shared junctions in the SBR
+                            # deep catalogue agree at phylum or deeper). exclude:
+                            # insitu_excluded.tsv (reason ambiguous_host); keep: call unchanged
+  host_min_rank: p          # for resolve: shallowest rank that still places the transfer in a host.
+                            # d is every bacterium, so it never counts as placed
+  seen: present             # what counts as present: present (strict, default); partial (partial
+                            # counts too); window (original kairos breakpoint-window rule). For
+                            # comparison runs; tools/call_funnel.py reports all three.
 
 
 # ── Functional annotation thresholds ────────────────────────────────────────
