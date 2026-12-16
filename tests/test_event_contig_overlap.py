@@ -1,0 +1,134 @@
+"""tools/event_contig_overlap.py: does an event's pair share an element, or a genome?"""
+import importlib.util
+import os
+import random
+import sys
+
+import pandas as pd
+import pytest
+
+_p = os.path.join(os.path.dirname(__file__), "..", "tools", "event_contig_overlap.py")
+_s = importlib.util.spec_from_file_location("event_contig_overlap", _p)
+eo = importlib.util.module_from_spec(_s)
+sys.modules["event_contig_overlap"] = eo
+_s.loader.exec_module(eo)
+
+
+def seq(n, rng):
+    return "".join(rng.choice("ACGT") for _ in range(n))
+
+
+def write(tmp_path, contigs, events):
+    fa = tmp_path / "cat.fa"
+    fa.write_text("".join(f">{n}\n{s}\n" for n, s in contigs.items()))
+    ev = tmp_path / "ev.tsv"
+    pd.DataFrame(events).to_csv(ev, sep="\t", index=False)
+    return str(fa), str(ev)
+
+
+def run(tmp_path, contigs, events, extra=()):
+    fa, ev = write(tmp_path, contigs, events)
+    out = tmp_path / "out.tsv"
+    eo.main(["--events", ev, "--catalogue", fa, "--out", str(out), *extra])
+    return pd.read_csv(out, sep="\t")
+
+
+def test_a_transfer_shares_the_element_and_little_else(tmp_path):
+    """Two unrelated genomes, one shared 2 kb element: the fraction is the element's share."""
+    rng = random.Random(0)
+    element = seq(2000, rng)
+    contigs = {"recipient": seq(9000, rng) + element + seq(9000, rng),
+               "donor": seq(4000, rng) + element + seq(4000, rng)}
+    d = run(tmp_path, contigs, [{"event_id": "EV1", "recipient_contig": "recipient",
+                                 "donor_contig": "donor"}])
+    assert len(d) == 1
+    assert 0.15 < d.shared_frac_smaller[0] < 0.30     # 2000 of ~10000 on the smaller contig
+    assert not d.share_genome[0]
+
+
+def test_one_organism_assembled_twice_shares_a_genome(tmp_path):
+    """The case the lineage filter catches only when both contigs are classified."""
+    rng = random.Random(1)
+    g = seq(20000, rng)
+    contigs = {"recipient": g[:16000], "donor": g[3000:]}
+    d = run(tmp_path, contigs, [{"event_id": "EV1", "recipient_contig": "recipient",
+                                 "donor_contig": "donor"}])
+    assert d.shared_frac_smaller[0] > 0.75
+    assert d.share_genome[0]
+
+
+def test_the_threshold_is_what_separates_them(tmp_path):
+    rng = random.Random(2)
+    element = seq(6000, rng)
+    contigs = {"recipient": seq(4000, rng) + element, "donor": seq(4000, rng) + element}
+    low = run(tmp_path, contigs, [{"recipient_contig": "recipient", "donor_contig": "donor"}],
+              extra=["--threshold", "0.9"])
+    high = run(tmp_path, contigs, [{"recipient_contig": "recipient", "donor_contig": "donor"}],
+               extra=["--threshold", "0.3"])
+    assert not low.share_genome[0] and high.share_genome[0]
+
+
+def test_both_directions_are_reported_because_the_contigs_differ_in_length(tmp_path):
+    rng = random.Random(3)
+    element = seq(3000, rng)
+    contigs = {"recipient": seq(27000, rng) + element, "donor": seq(1000, rng) + element}
+    d = run(tmp_path, contigs, [{"recipient_contig": "recipient", "donor_contig": "donor"}])
+    assert d.shared_frac_donor[0] > d.shared_frac_recipient[0]
+    assert d.shared_frac_smaller[0] == d.shared_frac_donor[0]
+
+
+def test_rows_are_ordered_worst_first(tmp_path):
+    rng = random.Random(4)
+    g, element = seq(20000, rng), seq(2000, rng)
+    contigs = {"a": g[:16000], "b": g[3000:],
+               "c": seq(9000, rng) + element, "d": seq(9000, rng) + element}
+    d = run(tmp_path, contigs, [{"recipient_contig": "c", "donor_contig": "d"},
+                                {"recipient_contig": "a", "donor_contig": "b"}])
+    assert list(d.recipient_contig) == ["a", "c"]
+
+
+def test_a_contig_missing_from_the_catalogue_drops_its_event_with_a_warning(tmp_path, capsys):
+    rng = random.Random(5)
+    element = seq(2000, rng)
+    contigs = {"recipient": seq(9000, rng) + element, "donor": seq(9000, rng) + element}
+    fa, ev = write(tmp_path, contigs,
+                   [{"recipient_contig": "recipient", "donor_contig": "donor"},
+                    {"recipient_contig": "recipient", "donor_contig": "gone"}])
+    out = tmp_path / "out.tsv"
+    eo.main(["--events", ev, "--catalogue", fa, "--out", str(out)])
+    assert len(pd.read_csv(out, sep="\t")) == 1
+    assert "not in the catalogue" in capsys.readouterr().err
+
+
+def test_the_wrong_catalogue_is_refused(tmp_path):
+    rng = random.Random(6)
+    fa, ev = write(tmp_path, {"other": seq(5000, rng)},
+                   [{"recipient_contig": "recipient", "donor_contig": "donor"}])
+    with pytest.raises(SystemExit):
+        eo.main(["--events", ev, "--catalogue", fa])
+
+
+def test_a_file_without_the_contig_columns_is_refused(tmp_path):
+    rng = random.Random(7)
+    fa, ev = write(tmp_path, {"a": seq(5000, rng)}, [{"foo": "1"}])
+    with pytest.raises(SystemExit):
+        eo.main(["--events", ev, "--catalogue", fa])
+
+
+def test_an_empty_event_list_is_refused(tmp_path):
+    rng = random.Random(8)
+    fa, ev = write(tmp_path, {"a": seq(5000, rng)},
+                   [{"recipient_contig": None, "donor_contig": None}])
+    with pytest.raises(SystemExit):
+        eo.main(["--events", ev, "--catalogue", fa])
+
+
+def test_column_names_can_be_given(tmp_path):
+    rng = random.Random(9)
+    element = seq(2000, rng)
+    contigs = {"x": seq(9000, rng) + element, "y": seq(9000, rng) + element}
+    fa, ev = write(tmp_path, contigs, [{"contig1": "x", "contig2": "y"}])
+    out = tmp_path / "out.tsv"
+    eo.main(["--events", ev, "--catalogue", fa, "--out", str(out),
+             "--recipient-col", "contig1", "--donor-col", "contig2"])
+    assert len(pd.read_csv(out, sep="\t")) == 1
