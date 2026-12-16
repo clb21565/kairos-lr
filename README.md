@@ -113,7 +113,10 @@ Edit `config/config.yaml`. The essentials:
 | `call.observed_compartments` / `call.prior_compartments` | where recipients are looked for / what counts as seen before (empty = all compartments) |
 | `call.min_reads`, `call.alpha`, `call.absent_fraction` | detection limit: ≥ *k* junction reads per boundary; absent when P(< *k* reads \| carried) ≤ α |
 | `call.min_boundaries`, `call.contig_min_breadth`, `call.contig_breadth_ratio` | present needs this many boundaries (2 = internal regions) and the host contig's own sequence covered |
-| `call.lineage_filter` | `discordant` (default), `not_same` or `none`: which events to keep by recipient/donor lineage |
+| `call.lineage_filter` | `discordant` (default), `not_same`, `sequence` or `none`: which events to keep by recipient/donor lineage; `sequence` also keeps a pair whose lineages cannot be compared when the sequence says they share only their regions |
+| `call.sequence_gate` | measure shared sequence per event (`excess_ratio`) and drop pairs over `max_excess` | `false` |
+| `call.max_excess` | shared sequence over the pair's own regions: above this is a genome, not an element | `2.0` |
+| `call.overlap_k` | k for that measure | `31` |
 | `call.unrefined` | `exclude` (default) or `keep`: events whose segment ends were not placed by alignment |
 | `call.shared_junction` | what a junction shared with other catalogue loci may do: `block_absent` (default, the class count only prevents `absent`), `pool` (it also drives `partial`/`present`) or `ignore` |
 | `call.ambiguous_host` | `resolve` (default), `exclude` or `keep`: events whose recipient junction is also carried by a discordant lineage (or a repeat). `resolve` names the taxon the candidate hosts agree on and keeps the event when it reaches `call.host_min_rank` |

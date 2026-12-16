@@ -363,3 +363,19 @@ Other columns:
   that call the recipient present at t: always 1 when pooled, and the number of libraries
   that show it on their own with `call.pool: sample`.
 - `persistence` can be `yes`, `partial`, `no`, `undetermined` or `NA`.
+With `call.lineage_filter: sequence` or `call.sequence_gate: true`, every event also carries how
+much of its two contigs is shared sequence rather than just the region they were called on:
+
+| column | meaning |
+|---|---|
+| `pair_region_bp` | the regions this contig pair shares, summed over all its events |
+| `pair_events` | how many events that pair carries |
+| `excess_ratio` | shared canonical k-mers over `pair_region_bp`; near 1 means the pair shares its regions and nothing else, 3 means three times that |
+
+An event whose `excess_ratio` is above `call.max_excess` goes to `insitu_excluded.tsv` with
+reason `shares_genome`: its two contigs are one organism assembled twice, which looks exactly
+like a transfer to any rule that only asks whether two contigs share a region. The lineage
+filter catches that case when both contigs are classified; this catches it when they are not,
+which on the SBR deep catalogue is 61% of what the filter rejects. Empty when a contig is
+missing from the catalogue -- no measurement, so no exclusion.
+

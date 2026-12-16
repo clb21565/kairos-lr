@@ -71,6 +71,7 @@ else as text. Observed and prior compartments come from --observed / --prior (de
 """
 
 import argparse
+import os
 import sys
 
 import pandas as pd
@@ -103,8 +104,19 @@ def parse_args(argv=None):
                         help="comma-separated compartments that count as having seen a contig (default: all)")
     parser.add_argument("--contig-taxonomy", default="",
                         help="mmseqs taxonomy TSV for the catalogue contigs (assignRes2.tsv), optional")
-    parser.add_argument("--lineage-filter", choices=["discordant", "not_same", "none"], default="discordant",
-                        help="which events to keep by lineage relation (needs --contig-taxonomy)")
+    parser.add_argument("--lineage-filter",
+                        choices=["discordant", "not_same", "sequence", "none"], default="discordant",
+                        help="which events to keep by lineage relation (needs --contig-taxonomy); "
+                             "sequence also keeps pairs whose lineages cannot be compared, when "
+                             "the sequence says they share only their regions (needs --catalogue)")
+    parser.add_argument("--catalogue", default="",
+                        help="the catalogue the events were called on; adds excess_ratio and "
+                             "drops events whose two contigs share more than their regions")
+    parser.add_argument("--max-excess", type=float, default=2.0,
+                        help="excess_ratio above this means the pair shares a genome, not an "
+                             "element, and the event is excluded (reason shares_genome)")
+    parser.add_argument("--overlap-k", type=int, default=31,
+                        help="k for the shared-sequence measure")
     parser.add_argument("--unrefined", choices=["exclude", "keep"], default="exclude",
                         help="events whose segment ends were not placed by alignment (refined False)")
     parser.add_argument("--seen", choices=["present", "partial", "window"], default="present",
@@ -188,6 +200,19 @@ def time_order(values):
         key = dates if dates.notna().all() else vals
     order = vals.iloc[key.argsort(kind="stable").values].tolist()
     return {v: i for i, v in enumerate(order)}
+
+
+def _overlap_module():
+    """tools/event_contig_overlap.py, loaded lazily: only --catalogue runs needs it."""
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools",
+                     "event_contig_overlap.py")
+    if not os.path.exists(p):
+        sys.exit(f"--catalogue needs {os.path.normpath(p)}, which is not there")
+    spec = importlib.util.spec_from_file_location("event_contig_overlap", p)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
 
 
 def read_lineages(path):
@@ -464,6 +489,39 @@ def main(argv=None):
         out = out[~drop]
         print(f"unrefined segment ends: removed {int(drop.sum())} events", file=sys.stderr)
 
+    if args.catalogue and len(out):
+        eo = _overlap_module()
+        if not {"shared_start", "shared_end"} <= set(seg.columns):
+            sys.exit(f"--catalogue needs shared_start and shared_end in {args.segments}, to size "
+                     "each event's region")
+        length = dict(zip(seg["segment_id"].astype(str),
+                          (pd.to_numeric(seg["shared_end"], errors="coerce")
+                           - pd.to_numeric(seg["shared_start"], errors="coerce")).abs()))
+        region = [max((length.get(str(x), float("nan")) for x in (r, d)), default=float("nan"))
+                  for r, d in zip(out["recipient_segment"], out["donor_segment"])]
+        want = set(out["recipient_contig"]) | set(out["donor_contig"])
+        sets, _ = eo.contig_kmers(args.catalogue, want, args.overlap_k)
+        absent = want - set(sets)
+        if absent:
+            print(f"{len(absent)} of {len(want)} event contigs are not in --catalogue, so their "
+                  f"events keep no excess_ratio: {', '.join(sorted(absent)[:3])}"
+                  + (" ..." if len(absent) > 3 else ""), file=sys.stderr)
+        shared = [eo.shared_kmers(sets[r], sets[d]) if r in sets and d in sets else float("nan")
+                  for r, d in zip(out["recipient_contig"], out["donor_contig"])]
+        pr, pe, ratio, over = eo.excess_over_regions(
+            out["recipient_contig"], out["donor_contig"], region, shared,
+            args.overlap_k, args.max_excess)
+        for col, v in (("pair_region_bp", pr), ("pair_events", pe), ("excess_ratio", ratio)):
+            out[col] = v.to_numpy()
+        drop = pd.Series(over.to_numpy(), index=out.index).fillna(False)
+        excluded.append(out[drop].assign(reason="shares_genome"))
+        out = out[~drop]
+        print(f"shared sequence: removed {int(drop.sum())} events whose two contigs share more "
+              f"than {args.max_excess}x their own regions (a genome, not an element)",
+              file=sys.stderr)
+    elif args.lineage_filter == "sequence":
+        sys.exit("--lineage-filter sequence needs --catalogue")
+
     if args.contig_taxonomy:
         lin = read_lineages(args.contig_taxonomy)
         empty = [""] * len(RANKS)
@@ -480,6 +538,7 @@ def main(argv=None):
         out["discordant_rank"] = [x[1] for x in rel]
         out["shared_rank"] = [x[2] for x in rel]
         keep = {"discordant": {"discordant"}, "not_same": {"discordant", "unresolved"},
+                "sequence": {"discordant", "unresolved"},
                 "none": {"discordant", "unresolved", "same"}}[args.lineage_filter]
         drop = ~out["lineage_relation"].isin(keep)
         # .astype(str): with no events the column is empty and typed float, not str

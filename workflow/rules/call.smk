@@ -53,7 +53,11 @@ rule insitu:
         event_segments=f"{CALLDIR}/event_segments.tsv",
         taxonomy=[f"{DET}.assignRes2.tsv"] if CALL["use_taxonomy"] else [],
         junctions=([f"{DET}.features/junction_classes.tsv", f"{DET}.features/junction_loci.tsv"]
-                   if JCLASS else [])
+                   if JCLASS else []),
+        # the sequence gate reads the catalogue the events were called on, which is detect's
+        # own FASTA (the dereplicated one when derep is enabled), not the raw input
+        catalogue=([f"{DET}.fa"]
+                   if (CALL.get("sequence_gate") or CALL["lineage_filter"] == "sequence") else [])
     output:
         events=f"{CALLDIR}/insitu_events.tsv",
         excluded=f"{CALLDIR}/insitu_excluded.tsv"
@@ -64,6 +68,10 @@ rule insitu:
         comp_order=(f"--compartment-order {','.join(CALL['compartment_order'])}"
                     if CALL.get("compartment_order") else ""),
         unrefined=CALL.get("unrefined", "exclude"),
+        sequence=lambda wc, input: (f"--catalogue {input.catalogue[0]}"
+                                    f" --max-excess {CALL.get('max_excess', 2.0)}"
+                                    f" --overlap-k {CALL.get('overlap_k', 31)}"
+                                    if input.catalogue else ""),
         seen=CALL.get("seen", "present"),
         taxonomy=lambda wc, input: f"--contig-taxonomy {input.taxonomy[0]}" if input.taxonomy else "",
         junctions=lambda wc, input: (f"--junction-classes {input.junctions[0]} --junction-loci {input.junctions[1]}"
@@ -83,6 +91,7 @@ rule insitu:
         " --prior '{params.prior}'"
         " {params.taxonomy}"
         " --lineage-filter {CALL[lineage_filter]}"
+        " {params.sequence}"
         " --unrefined {params.unrefined}"
         " --seen {params.seen}"
         " {params.junctions}"

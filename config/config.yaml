@@ -185,6 +185,12 @@ call:
   prior_compartments: []       # compartments that count as having seen a contig (empty = all), e.g. [INF, EFF]
   use_taxonomy: true        # add contig lineages and the discordant rank to in situ events (needs GTDB)
   lineage_filter: discordant  # discordant: keep events whose contigs differ at some rank (default);
+  # sequence: also keep pairs whose lineages cannot be compared, when their contigs
+  # share no more than max_excess times their own regions. Needs the catalogue.
+  sequence_gate: false   # measure shared sequence per event (excess_ratio) and drop pairs over max_excess
+  max_excess: 2.0        # shared sequence over the pair's own regions: above this is a genome, not an element
+  overlap_k: 31          # k for that measure
+
                               # not_same: also keep unclassified / unresolved pairs; none: keep all.
                               # Same-lineage events are never HGT. Needs use_taxonomy unless none.
   unrefined: exclude        # events whose shared segment could not be aligned (events.tsv refined

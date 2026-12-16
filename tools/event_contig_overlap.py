@@ -44,6 +44,53 @@ _kr = importlib.util.module_from_spec(_s)
 _s.loader.exec_module(_kr)
 
 
+def contig_kmers(catalogue, want, k, max_contigs=50000):
+    """name -> sorted unique canonical k-mers, name -> length, for the contigs in `want`.
+
+    Sorted uint64 arrays rather than Python sets: 8 bytes a k-mer instead of about 60, which is
+    what makes this usable on an event list with thousands of contigs rather than tens.
+    """
+    if len(want) > max_contigs:
+        sys.exit(f"{len(want):,} distinct contigs in the event list, over --max-contigs "
+                 f"{max_contigs:,}: filter the events first, or raise it if the memory is there "
+                 f"(roughly 8 bytes per base).")
+    sets, lens = {}, {}
+    for name, seq in _kr.fasta(catalogue):
+        if name in want:
+            sets[name] = np.unique(_kr.kmers(seq, k))
+            lens[name] = len(seq)
+    return sets, lens
+
+
+def shared_kmers(a, b):
+    """How many canonical k-mers two sorted arrays have in common."""
+    return int(np.intersect1d(a, b, assume_unique=True).size)
+
+
+def excess_over_regions(recipient, donor, region_bp, shared, k, max_excess):
+    """Shared sequence against the pair's own regions, summed over a pair's events.
+
+    A pair of contigs can carry several events, one per shared region. Charging all the pair's
+    shared sequence to each region in turn would make every one of them look like excess, so the
+    regions of one pair are summed. The pair is unordered: donor and recipient swap between
+    events of the same pair.
+
+    Returns (pair_region_bp, pair_events, excess_ratio, share_genome) as pandas Series.
+    """
+    df = pd.DataFrame({"r": list(recipient), "d": list(donor),
+                       "region_bp": list(region_bp), "shared": list(shared)})
+    df["pair"] = [frozenset((x, y)) for x, y in zip(df.r, df.d)]
+    g = df.groupby("pair", sort=False).region_bp
+    df["pair_region_bp"] = g.transform("sum")
+    df["pair_events"] = g.transform("size")
+    ok = df.pair_region_bp.notna() & (df.pair_region_bp > k)
+    df["excess_ratio"] = np.nan
+    df.loc[ok, "excess_ratio"] = (df.loc[ok, "shared"]
+                                  / (df.loc[ok, "pair_region_bp"] - k + 1)).round(2)
+    return (df.pair_region_bp, df.pair_events, df.excess_ratio,
+            df.excess_ratio > max_excess)
+
+
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -60,6 +107,8 @@ def parse_args(argv=None):
     p.add_argument("--max-excess", type=float, default=2.0,
                    help="excess_ratio above this means more than the region is shared "
                         "(default 2.0); used instead of --threshold when --segments is given")
+    p.add_argument("--max-contigs", type=int, default=50000,
+                   help="refuse an event list naming more distinct contigs than this")
     p.add_argument("--recipient-col", default="recipient_contig")
     p.add_argument("--donor-col", default="donor_contig")
     return p.parse_args(argv)
@@ -76,11 +125,7 @@ def main(argv=None):
         sys.exit(f"{a.events}: no event names two contigs")
 
     want = set(ev[a.recipient_col]) | set(ev[a.donor_col])
-    sets, lens = {}, {}
-    for name, seq in _kr.fasta(a.catalogue):
-        if name in want:
-            sets[name] = set(_kr.kmers(seq, a.k).tolist())
-            lens[name] = len(seq)
+    sets, lens = contig_kmers(a.catalogue, want, a.k, a.max_contigs)
     missing = want - set(sets)
     if missing:
         sys.stderr.write(f"{len(missing)} of {len(want)} contigs are not in the catalogue, "
@@ -94,7 +139,7 @@ def main(argv=None):
         r, d = e[a.recipient_col], e[a.donor_col]
         if r not in sets or d not in sets:
             continue
-        shared = len(sets[r] & sets[d])
+        shared = shared_kmers(sets[r], sets[d])
         nr, nd = max(len(sets[r]), 1), max(len(sets[d]), 1)
         smaller = min(nr, nd)
         rows.append({
@@ -127,15 +172,10 @@ def main(argv=None):
         # A pair can share several regions, one per event. Charging all the shared sequence to
         # each region in turn makes every one of them look like excess, so the comparison is
         # against the pair's regions together: unordered, because donor and recipient swap.
-        pair = [frozenset((r, d)) for r, d in zip(out.recipient_contig, out.donor_contig)]
-        out["_pair"] = pair
-        out["pair_region_bp"] = out.groupby("_pair", sort=False).region_bp.transform("sum")
-        out["pair_events"] = out.groupby("_pair", sort=False).region_bp.transform("size")
-        kept = out.pair_region_bp.notna() & (out.pair_region_bp > a.k)
-        out.loc[kept, "excess_ratio"] = (
-            out.loc[kept, "shared_kmers"] / (out.loc[kept, "pair_region_bp"] - a.k + 1)).round(2)
-        out["share_genome"] = out.excess_ratio > a.max_excess
-        out = out.drop(columns=["_pair"])
+        (out["pair_region_bp"], out["pair_events"], out["excess_ratio"],
+         out["share_genome"]) = (x.to_numpy() for x in excess_over_regions(
+             out.recipient_contig, out.donor_contig, out.region_bp, out.shared_kmers,
+             a.k, a.max_excess))
     out = out.drop(columns=["_ev"]).sort_values("excess_ratio" if "excess_ratio" in out else "shared_frac_smaller",
                           ascending=False)
     if a.out:
