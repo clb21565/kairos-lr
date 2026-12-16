@@ -53,6 +53,8 @@ def events(*rows):
 class Args:
     rank = "p"
     taxonomy = ""
+    min_assigned = 2
+    min_reads = 2
 
 
 def test_an_edge_counts_events_pairs_and_how_they_were_placed():
@@ -85,3 +87,32 @@ def test_an_unplaced_end_never_counts_as_crossing():
     ev = events(("E1", "t1", "B", "directed", "", PSEUDO, "", "", "c1", "d1", "5"))
     d = tm.edges(tm.build(ev, Args()))
     assert bool(d.iloc[0]["crosses_taxon"]) is False
+
+
+# ── the guards, pinned to three real rows from notsame_events.tsv (SBR deep, 2026-12-16) ──
+BURK = "Bacteria;Pseudomonadota;Gammaproteobacteria;Burkholderiales;Burkholderiaceae C;;"
+
+
+def test_a_consensus_over_one_classified_contig_is_not_a_consensus():
+    """EV0000451: host_candidates 1, host_assigned 1 -- the taxon is its own lineage relabelled."""
+    assert tm.place("", "Pseudomonadota", "p", "p", {}, 1, 2) == (tm.UNPLACED, "consensus_weak")
+    assert tm.place("", "Pseudomonadota", "p", "p", {}, 9, 2) == ("Pseudomonadota", "consensus")
+
+
+def test_identical_lineages_are_flagged_and_never_cross():
+    """EV0004099 and EV0004746: recipient and donor are both Burkholderiaceae C."""
+    ev = events(("EV0004099", "2020-04-10", "B", "directed", BURK, BURK, "", "", "c1", "d1", "7"))
+    t = tm.build(ev, Args())
+    assert bool(t.iloc[0]["same_lineage"]) is True
+    assert bool(tm.edges(t).iloc[0]["crosses_taxon"]) is False
+
+
+def test_an_undetectable_absence_is_not_counted_as_powered():
+    """prev_lam 1.16 / 0.56 / 1.96 against call.min_reads 2: nobody could have seen it before."""
+    ev = events(("EV0000451", "2020-04-10", "B", "directed", "", BURK, "", "", "c1", "d1", "4"))
+    ev["prev_lam"] = ["1.16"]
+    ev["prev_state"] = ["undetermined"]
+    t = tm.build(ev, Args())
+    assert bool(t.iloc[0]["powered"]) is False
+    ev["prev_lam"] = ["4.7"]
+    assert bool(tm.build(ev, Args()).iloc[0]["powered"]) is True

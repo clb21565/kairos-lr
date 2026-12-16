@@ -54,6 +54,13 @@ def parse_args(argv=None):
                    help="assignRes2.tsv: lets a consensus taxon deeper than --rank be climbed to it")
     p.add_argument("--rank", choices=RANKS, default="p",
                    help="the rank the movement is counted at (d is every bacterium, so useless)")
+    p.add_argument("--min-assigned", type=int, default=2,
+                   help="classified candidate contigs a consensus needs before it counts as one. "
+                        "With 1, a class of a single classified contig 'agrees' with itself and "
+                        "the taxon is just that contig's lineage under another name")
+    p.add_argument("--min-reads", type=int, default=2,
+                   help="call.min_reads of the run: an event whose prev_lam is below it was "
+                        "compared against an absence nobody could have detected")
     p.add_argument("--out", required=True, help="prefix: writes <out>.tsv and <out>.txt")
     return p.parse_args(argv)
 
@@ -86,13 +93,21 @@ def ancestors(path):
     return {k: list(v.most_common(1)[0][0]) for k, v in seen.items()}
 
 
-def place(lineage, host_taxon, host_rank, want, anc):
-    """(name at `want`, how it was placed) for one side of an event."""
+def place(lineage, host_taxon, host_rank, want, anc, n_assigned=None, min_assigned=1):
+    """(name at `want`, how it was placed) for one side of an event.
+
+    A consensus over fewer than min_assigned classified candidates is not agreement between
+    contigs: with one, the "taxon every candidate agrees on" is that contig's own lineage
+    relabelled, and counting it as a consensus placement would dress a single unnamed contig up
+    as a group claim. Those come back as consensus_weak, so they are visible rather than silently
+    merged into the unplaced pile."""
     i = RANKS.index(want)
     own = split_lineage(lineage)
     if own[i]:
         return own[i], "contig"
     if host_taxon and host_rank in RANKS:
+        if n_assigned is not None and n_assigned < min_assigned:
+            return UNPLACED, "consensus_weak"
         j = RANKS.index(host_rank)
         if j == i:
             return host_taxon, "consensus"
@@ -111,20 +126,32 @@ def num(s):
 def build(ev, args):
     anc = ancestors(args.taxonomy)
     get = lambda r, c: getattr(r, c, "") if hasattr(r, c) else ""
+    one = lambda v: num(pd.Series([v])).iloc[0]
     rows = []
     for e in ev.itertuples(index=False):
+        nass = get(e, "recipient_host_assigned")
         rec, rec_src = place(get(e, "recipient_lineage"), get(e, "recipient_host_taxon"),
-                             get(e, "recipient_host_rank"), args.rank, anc)
+                             get(e, "recipient_host_rank"), args.rank, anc,
+                             None if nass == "" else one(nass), args.min_assigned)
         # resolve never names a donor host: the donor stands on its own contig's lineage
         don, don_src = place(get(e, "donor_lineage"), "", "", args.rank, anc)
-        reads = num(pd.Series([get(e, "recipient_reads")])).iloc[0]
+        rec_lin, don_lin = get(e, "recipient_lineage"), get(e, "donor_lineage")
+        prev_lam = one(get(e, "prev_lam"))
         rows.append({"event_id": get(e, "event_id"), "timepoint": get(e, "timepoint"),
                      "tier": get(e, "tier"), "direction": get(e, "direction"),
                      "donor_taxon": don, "donor_source": don_src,
                      "recipient_taxon": rec, "recipient_source": rec_src,
                      "recipient_contig": get(e, "recipient_contig"),
                      "donor_contig": get(e, "donor_contig"),
-                     "recipient_reads": reads})
+                     "recipient_reads": one(get(e, "recipient_reads")),
+                     "lineage_relation": get(e, "lineage_relation"),
+                     # the two contigs are classified identically as far as both go: whatever
+                     # else this event is, it is not movement between two named groups
+                     "same_lineage": bool(rec_lin) and rec_lin == don_lin,
+                     "prev_state": get(e, "prev_state"), "prev_lam": prev_lam,
+                     "prev_p_miss": one(get(e, "prev_p_miss")),
+                     "powered": bool(pd.notna(prev_lam) and prev_lam >= args.min_reads),
+                     "host_assigned": "" if nass == "" else one(nass)})
     return pd.DataFrame(rows)
 
 
@@ -143,6 +170,13 @@ def edges(ev_t):
             "directed": int((g["direction"] == "directed").sum()),
             "timepoints": ",".join(sorted(set(g["timepoint"]))),
             "median_reads": g["recipient_reads"].median(),
+            # how much of the edge is evidence rather than arithmetic
+            "powered": int(g["powered"].sum()),
+            "prev_undetermined": int((g["prev_state"] == "undetermined").sum()),
+            "median_prev_lam": g["prev_lam"].median(),
+            "same_lineage": int(g["same_lineage"].sum()),
+            "relation_discordant": int((g["lineage_relation"] == "discordant").sum()),
+            "relation_unresolved": int((g["lineage_relation"] == "unresolved").sum()),
         })
     d = pd.DataFrame(out)
     if len(d):
@@ -166,9 +200,32 @@ def summarise(ev_t, d, args):
         L.append(f"{side.capitalize()} placed at {r}: "
                  f"{c['contig'] + c['consensus']} of {n} "
                  f"({c['contig']} by the contig's own lineage, {c['consensus']} only by consensus); "
-                 f"{c['unplaced']} unplaced")
+                 f"{c['unplaced']} unplaced"
+                 + (f", {c['consensus_weak']} refused as a consensus over fewer than "
+                    f"{args.min_assigned} classified candidates" if c["consensus_weak"] else ""))
     L.append("    resolve names a host for the recipient side only, so donor-side unplaced is a")
     L.append("    limit of this table, not a finding about the donors.")
+    L.append("")
+
+    # Whether the events are evidence at all, before any taxon is attached to them
+    powered = int(ev_t["powered"].sum())
+    undet = int((ev_t["prev_state"] == "undetermined").sum())
+    lam = ev_t["prev_lam"].dropna()
+    L.append(f"BEFORE READING ANY EDGE: {powered} of {n} events were compared against an "
+             f"absence that could have been detected")
+    L.append(f"    (prev_lam >= {args.min_reads}; median prev_lam "
+             f"{lam.median():.2f} over {len(lam)} events with one). {undet} have prev_state "
+             f"undetermined,")
+    L.append(f"    which means nobody could tell whether the segment was there before, so "
+             f"'new now' is not established for them.")
+    same = int(ev_t["same_lineage"].sum())
+    if same:
+        L.append(f"    {same} of {n} events have recipient and donor classified IDENTICALLY as "
+                 f"far as both go.")
+        L.append(f"    Those cannot support movement between two groups whatever this table "
+                 f"says: check that the")
+        L.append(f"    events file came from a run with call.lineage_filter discordant, not "
+                 f"not_same or sequence.")
     L.append("")
 
     both = d[d["crosses_taxon"]]
@@ -185,6 +242,14 @@ def summarise(ev_t, d, args):
                      f"{e.recipient_contigs} recipient contigs; "
                      f"{e.by_consensus} placed only by consensus; tier A {e.tier_A}; "
                      f"directed {e.directed}; {e.timepoints}")
+            L.append(f"        powered {e.powered} of {e.events} "
+                     f"(median prev_lam {e.median_prev_lam:.2f}, "
+                     f"{e.prev_undetermined} with prev_state undetermined); "
+                     f"lineages discordant {e.relation_discordant}, unresolved "
+                     f"{e.relation_unresolved}")
+            if not e.powered:
+                L.append(f"        ^ no event on this edge had a detectable absence before it: "
+                         f"it is a hypothesis, not evidence of movement.")
     else:
         L.append(f"No edge has both ends placed at {r}: nothing to say about movement between "
                  f"groups at this rank. Try a shallower --rank, or a run with "
