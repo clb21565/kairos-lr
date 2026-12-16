@@ -7,14 +7,19 @@
 # reaches that case: of the 28 mphA pair-list contigs it folded 13, five of them into
 # 875_PPQYX0519D_HS alone.
 #
-# What the one-sample remap measured, on DEEP_2020-03-20_ML:
+# What the one-sample remap measured, on DEEP_2020-03-20_ML (breadth figures are MAPQ 0):
 #   875_PPQYX0519D_HS  depth 1.66 -> 5.82, credited (MAPQ >= 20) 0.31 -> 1.32, breadth 45% -> 89%
 #   443_KMWIQ0712K     depth 1.07 -> 4.96, credited 0.23 -> 1.35, breadth 38% -> 80%
 #   456_RBHSA3360N     depth 0.95 -> 3.96, credited 0.23 -> 0.94, breadth 30% -> 79%
-# Median credited depth across the 13 rose 2.6x, and breadth roughly doubled for the contigs
-# that absorbed copies. 875_PPQYX0519D_HS was contig_state not_detected in all four deep
-# observations; at 89% breadth it should not be, and that was the binding constraint on the
-# Myxococcota partner segments.
+# Median credited depth across the 13 rose 2.6x.
+#
+# It did NOT make them detectable, and the breadth figures above are why that was mispredicted:
+# they are MAPQ 0, while contig_state is computed at MAPQ >= 20 on the contig minus its regions,
+# and needs breadth >= contig_min_breadth AND >= contig_breadth_ratio * (1 - exp(-depth)). The
+# run bears this out: 875_PPQYX0519D_HS at 1.32 credited is not_detected in all four
+# observations still, while 443_KMWIQ0712K at 1.35 flipped to present in two of four. The
+# threshold sits between them. Quadrupling a credited depth of 0.3x does not reach it; the
+# receivers are genuinely low-abundance, which is the ceiling the power arithmetic predicted.
 #
 # This re-runs detect (prodigal, ORF clustering, derep-detect, regions, features, taxonomy) as
 # well as assess and call, because the catalogue itself is different. Detect is the expensive
