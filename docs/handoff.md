@@ -1,8 +1,15 @@
 # kairos-lr: handoff notes
 
-State of the `e2e` branch on 2026-12-03, for a colleague (or their coding agent) picking up the
+State of the `e2e` branch on 2026-12-16, for a colleague (or their coding agent) picking up the
 work. Read this, then `README.md`, `docs/features.md` (every file and column) and
 `docs/testing.md`. To run it yourself, see `docs/quickstart.md`.
+
+This file is the project's memory, deliberately: reasoning, measurements, corrections and dead
+ends live here rather than in a chat log or an assistant's private notes, because those are not
+version-controlled, not reviewable and not yours. Two conventions follow from that. Wrong
+positions are kept, struck through and dated, because the wrong version of an argument is the
+one that comes back when only the conclusion is written down. And a claim nobody has checked is
+filed under "NOT verified" rather than stated, however plausible it sounds.
 
 ## What this is
 
@@ -97,7 +104,7 @@ Proposed, not done: add the criterion-2 rank and `hgt_groups` ID to `events.tsv`
 
 | what | state |
 |---|---|
-| unit tests (`tests/`, 53) | pass |
+| unit tests (`tests/`, 226) | pass (221 on a VM without `mappy`: `test_build_features` and `test_junction_classes` cannot collect) |
 | simulated study (`.tests/run_sim.py`) | all checks pass, without GTDB |
 | spike-in (`.tests/run_spikein.py`) | 9/9 planted events as expected |
 | conda envs + SLURM profile (tier 2) | passed on the HPC |
@@ -230,9 +237,9 @@ Kept because the wrong version is the one that comes back.
 
 ### Claims on the record that are NOT verified
 
-- `ev0001_rec_pAR`, a 277,871 bp contig named like a spike-in fixture, is in the SBR catalogue
-  and in 3 of the 32 events. Flagged repeatedly, **never checked**. This is a data-integrity
-  question if it is real: `grep -c '^>ev0001' results/detect/sbr_greedy.fa`.
+- ~~`ev0001_rec_pAR` ... data-integrity question~~ **Closed 2026-12-16** by the author: the
+  `ev0001_*` contigs were added to the SBR catalogue deliberately, as planted spike-ins, so that
+  detect could be reused. Not a data-integrity problem. Ignore events touching `ev0001_*`.
 - The deck's funnel (1.48 M -> 15,445 -> 655 -> 50 -> 0) predates block_absent, pool and greedy
   and was never re-derived.
 - `tools/derep_loss.py` has never been run, so "up to 40% of a removed contig's sequence leaves
@@ -246,11 +253,100 @@ Kept because the wrong version is the one that comes back.
   `contig_depth` is not): `p_miss` stays safe at 1, but the carrier-fraction model dies silently.
   A lambda = NA fix plus a MAPQ-0 flank depth was offered three times and never built.
 
-### The run that would close the mphA case
+### The run that would close the mphA case — done 2026-12-16, and it does not close it
 
-A class-level time course of the 187 Polyangia junctions **across all samples, not only the six
-deep ones**: one of those classes with no reads early and reads later is a transfer into a named
-group, during these weeks, in this reactor. Named repeatedly as the decisive run; not done.
+A class-level time course of the Myxococcota junctions **across all samples, not only the six
+deep ones**: a class with no reads early and reads later is a transfer into a named group,
+during these weeks, in this reactor. Built as `tools/class_timecourse.py` +
+`benchmarks/sbr_deep/class_timecourse.sh` (327cccd), run on the 23-sample series.
+
+**The result is null, and the null is the finding.**
+
+```
+79 junction classes over 9 timepoints in ML
+Never seen at all:                                        7
+Present early and late:                                  70
+Appear after timepoint 2, host already present:           1   JC0043729
+Appear after timepoint 2, host not present until then:    0
+Seen early but not later:                                 0
+Seen only later but under 2 reads:                        1
+```
+
+70 of 79 classes were already joined to their host when the series began, so these weeks
+establish nothing about them. That is the same power ceiling the deep run hit, reached a fifth
+independent way: the sampled window starts after the biology it is meant to catch.
+
+**The single arrival is not yet evidence.** JC0043729: first seen 2020-03-31, 5 junction reads
+late against 0 early, host flank 45 early / 62 late, in 3 of 11 ML samples. Taking the flank as
+the power denominator, the late junction rate is 5/62 ≈ 8%, so ~3.6 early reads were expected
+and 0 seen: p ≈ 0.03. Across 79 classes tested, about 2 hits that good are expected from noise
+alone. One is what the null predicts. It is a candidate, not a result, and it should not be
+reported as a transfer without the two checks below.
+
+**Two checks this result is suspended on.**
+
+1. *Which catalogue?* The driver defaults to `CAT=results/detect/sbr_derep`, but the 187
+   Myxococcota classes were placed by `host_consensus` on the **greedy** catalogue
+   (`sbr_greedy`). 79 classes rather than 187 is consistent with the run having been built on
+   the mmseqs-dereplicated catalogue instead, in which case these class IDs are not the deck's.
+   `cut -f1 results/class_timecourse/patterns.tsv | sort -u | wc -l` and the `CAT` line in
+   `class_tc_*.out`.
+2. *Time, or depth?* The deep ML libraries are ~36 Gbp against ~5 Gbp for the regular ones. Deep
+   ML sits at both 2020-03-20 and 2020-04-10, which is what makes the test survivable at all —
+   but if JC0043729's 5 late reads are concentrated in `DEEP_2020-04-10_ML`, "appeared" means
+   "was sequenced deeper". Read `junction_per_10M` per sample in `timecourse.tsv`, not the raw
+   counts.
+
+**What this means for the paper.** On present evidence the SBR series cannot demonstrate HGT
+*during* the sampled weeks: the elements are already in place at t0 and the libraries are too
+shallow to establish absence. That is a defensible, publishable negative about the design, and
+it is the argument for the long-read Aalborg West work, where one read carries element plus
+unique host flank in a single observation.
+
+## 2026-12-16, the long-read run (Aalborg West): state and traps
+
+Short reads have hit their ceiling on the SBR data (above), so the weight moves to long reads,
+where one read can carry element plus unique host flank in a single observation. AAI9 (influent,
+48 GB of reads) and AAAS11 (activated sludge, 108 GB) — the sludge is ~2x deeper than the
+influent, and the whole claim rests on influent absence being real, so `prev_lam` and the
+reverse control (`config_reverse.yaml`) are the guards, not decoration.
+
+Set up in `benchmarks/wwtp_lr/`: `README.md`, `config.yaml`, `config_reverse.yaml`,
+`build_catalogue.sh`, `samples.tsv`, plus `slurm/wwtp_lr_catalogue.sbatch`. Ordering is by
+compartment, not by date (`call.order_by: compartment`, with `compartment_order`,
+`prior_compartments`, `observed_compartments` in `scripts/insitu.py`, covered by
+`tests/test_insitu_compartment.py`). Catalogue built, ~22 GB.
+
+**Three traps, each found the expensive way:**
+
+- **The taxonomy table (d092080, 89d9ab3).** `build_catalogue.sh` read `<sample>_contigs.tsv`,
+  which exists in the myloasm output but whose lineage column is `metabuli_tax` — Metabuli, not
+  the GTDB mmseqs assignment everything else uses. `subset_taxonomy.py` would have sniffed it
+  and run happily: a silent classifier swap underneath the lineage filter. The correct input is
+  `<sample>_assembly.assignRes2.tsv` (9 columns, headerless, passthrough). **The taxonomy table
+  must be rebuilt from that pair before the driver resumes.**
+- **Array tasks sharing one sample sheet (eacaf89).** See `class_timecourse.sh`: 24 tasks wrote
+  one path, each truncating it while others read, so `SLURM_ARRAY_TASK_ID` resolved to a
+  different sample per task and 14 of 24 samples were counted — some twice, ten never — while
+  the run reported success. Per-task sheets and job-tagged scratch files now; `check_counts`
+  validates existing counts so a resubmit repairs the directory instead of reporting on damaged
+  counts. Any array driver written here should copy that pattern.
+- **Unnamed rules take default resources (c39e77a).** The profile sized `derep_catalogue`
+  (mmseqs) at 128 G but never `derep_catalogue_kmer`, which `derep.tool: kmer` actually selects;
+  it took the 16 G default and was OOM-killed twice. `kmer_derep` memory is catalogue bp ÷
+  `derep.scale`, **not** contig count: 22 Gbp at the default scale 50 is ~440 M hashes. Now
+  scale 200 (~110 M hashes, ~30 G) with 250 G / 24 h in the profile.
+
+**Known gaps, not yet addressed:**
+
+- The five report tools (`event_dossier`, `taxon_movement`, `breakpoint_view`, `call_funnel`,
+  `call_report`) all key on `timepoint`, which is a constant (2026-01-01) in a
+  compartment-ordered run. Their tables will be vacuous or mislabelled until they report
+  `order_by`/`compartment` instead.
+- No pre-flight measurement of the long-read catalogue's junction sharing and per-junction host
+  context bp — which is precisely the claim the long-read plan rests on, and is measurable from
+  the assemblies alone, before any mapping. (SBR, for comparison: 76% of junctions shared at a
+  median of 13 loci; 15% of mphA carriers have under 500 bp of non-element sequence.)
 
 ## Working on the code
 
