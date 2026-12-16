@@ -68,3 +68,31 @@ run, every `insitu_*` file with its reasons and tiers, and the Brown et al. pair
         --features results/detect/sbr_derep.features \
         --compare results/call_deep_derep_preclass \
         --pairs results/call_deep_derep/brown2024_pairs.tsv > report.txt
+
+## Looking at the reads behind a call (`tools/breakpoint_view.py`)
+
+Every called event, drawn from the BAMs: per sample and per contig, depth at MAPQ >= 20 against
+depth at any MAPQ (the gap is reads tied with another catalogue copy), the reads at each
+breakpoint (spanning / tied / soft-clipped), the reads supporting the **empty site** — the same
+contig without the segment — and the `states.tsv` row the call was made from. One self-contained
+HTML page, no server.
+
+    python tools/breakpoint_view.py \
+        --events-file results/call_deep_greedy_seq/insitu_events.tsv \
+        --features results/detect/sbr_greedy.features \
+        --samples benchmarks/sbr_deep/samples.tsv \
+        --call-dir results/call_deep_greedy_seq \
+        --taxonomy results/detect/sbr_greedy.assignRes2.tsv \
+        --card results/detect/sbr_greedy-card.tsv \
+        --out results/call_deep_greedy_seq/breakpoints.html
+
+31 events is well inside `--max-events` (60). Add `--events-file
+results/call_deep_greedy_seq/insitu_excluded.tsv` to look at what was excluded as well, or
+`--contigs 146_TBBIJ6883B_HS,875_PPQYX0519D_HS` for every event touching the mphA pair.
+It reads each BAM at the event's own coordinates, so it costs seconds per event, not a pass
+over 36 Gbp; run it on a login node.
+
+What to look for in these data specifically: a carrier junction with reads only at MAPQ 0
+(light depth far above dark) is the shared-junction problem, not a transfer; an event whose
+recipient shows empty-site reads and no spanning reads before the call timepoint, and spanning
+reads after, is the shape the spike-in produced (carrier 0.0 -> 0.88 over the series).

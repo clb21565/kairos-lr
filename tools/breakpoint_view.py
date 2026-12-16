@@ -10,6 +10,14 @@ with, per sample:
              tied (the same at lower MAPQ), clipped (reads soft-clipped >= --min-clip bp within
              --clip-tol bp of it: their other part belongs elsewhere, e.g. an empty site or
              another junction), and the reads themselves within +- --zoom bp (up to --max-reads)
+  empty      reads of the same sample supporting the contig WITHOUT the segment: one alignment
+             jumping from the left breakpoint straight to the right one (deletion or SA split),
+             or a pair with one mate each side and an insert the segment longer. They are the
+             carrier's competitors, so they are counted per side, drawn in their own colour in
+             the read view, and set beside the counted evidence from assess
+             (<sample>.empty_site_counts.tsv, which also has empty_remap from the second pass).
+             carrier = span / (span + empty) over the segment's breakpoints (a recomputation for the eye;
+             states.tsv carrier_frac_empty is the call's own).
 and the call for each observation from states.tsv (state, n_left/n_right, lambda, contig state),
 lineages (--taxonomy) and ARG hits on the contigs (--card, diamond outfmt from diamond_annotate).
 
@@ -24,6 +32,7 @@ The page is self-contained (data embedded); open it in any browser.
 import argparse
 import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -60,6 +69,11 @@ def parse_args(argv=None):
     p.add_argument("--overhang", type=int, default=25)
     p.add_argument("--min-clip", type=int, default=20)
     p.add_argument("--clip-tol", type=int, default=10)
+    p.add_argument("--empty-tolerance", type=int, default=50,
+                   help="how far (bp) an alignment break may be from a breakpoint to count as "
+                        "empty-site evidence (count_features --empty-tolerance)")
+    p.add_argument("--max-insert", type=int, default=1000,
+                   help="largest ordinary insert size, for empty-site read pairs")
     p.add_argument("--out", required=True)
     return p.parse_args(argv)
 
@@ -109,6 +123,62 @@ def clips(read):
     return left, right
 
 
+REF_OPS = {0, 2, 3, 7, 8}            # M, D, N, =, X consume the reference
+CIGAR_RE = re.compile(r"(\d+)([MIDNSHP=X])")
+
+
+def ref_len(cigar):
+    return sum(int(n) for n, op in CIGAR_RE.findall(cigar) if op in "MDN=X")
+
+
+def empty_support(bam, contig, s, e, args):
+    """Template names supporting the contig WITHOUT [s, e): deletion jump, SA split, or a pair.
+
+    The same evidence count_features.py counts (empty_split, empty_pairs), recomputed here so
+    the reads can be drawn; empty_remap needs the second pass and comes from assess instead."""
+    tol, ov = args.empty_tolerance, args.overhang
+    split, pairs = set(), set()
+    for r in bam.fetch(contig, max(0, s - tol - 1), s + tol):
+        if r.is_unmapped or r.is_secondary or r.is_duplicate or r.is_qcfail:
+            continue
+        if r.mapping_quality < args.junction_min_mapq:
+            continue
+        ref = r.reference_start
+        for op, length in (r.cigartuples or []):
+            if op in (2, 3) and abs(ref - s) <= tol and abs(ref + length - e) <= tol:
+                if r.reference_start <= ref - ov and r.reference_end >= ref + length + ov:
+                    split.add(r.query_name)
+            if op in REF_OPS:
+                ref += length
+        if (abs(r.reference_end - s) <= tol and r.reference_start <= s - ov and r.has_tag("SA")):
+            strand = "-" if r.is_reverse else "+"
+            for sa in str(r.get_tag("SA")).rstrip(";").split(";"):
+                f = sa.split(",")
+                if len(f) < 5:
+                    continue
+                if (f[0] == contig and f[2] == strand and int(f[4]) >= args.junction_min_mapq
+                        and abs(int(f[1]) - 1 - e) <= tol and ref_len(f[3]) >= ov):
+                    split.add(r.query_name)
+        if (r.is_paired and not r.mate_is_unmapped and not r.is_reverse and r.mate_is_reverse
+                and not r.is_supplementary and r.next_reference_id == r.reference_id
+                and r.reference_end <= s + tol and r.next_reference_start >= e - tol
+                and 0 < r.template_length - (e - s) <= args.max_insert):
+            pairs.add(r.query_name)
+    return {"split": split, "pairs": pairs, "names": split | pairs}
+
+
+def read_empty_counts(assess_dir, sample, es_ids):
+    """The empty-site counts assess wrote for this sample (includes empty_remap)."""
+    p = os.path.join(assess_dir, sample, f"{sample}.empty_site_counts.tsv")
+    if not es_ids or not os.path.exists(p):
+        return {}
+    t = pd.read_csv(p, sep="\t", dtype={"es_id": str})
+    t = t[t["es_id"].isin(es_ids)]
+    return {r.es_id: {"empty_split": int(r.empty_split), "empty_pairs": int(r.empty_pairs),
+                      "empty_remap": int(r.empty_remap), "empty": int(r.empty)}
+            for r in t.itertuples()}
+
+
 def depth_track(bam, contig, start, end, nbins, args):
     """Binned mean depth, MAPQ >= min_mapq and all MAPQ (primary reads)."""
     L = end - start
@@ -139,8 +209,8 @@ def depth_track(bam, contig, start, end, nbins, args):
     return {"x0": start, "x1": end, "hi": f(hi), "all": f(lo), "capped": capped}
 
 
-def breakpoint_reads(bam, contig, pos, args):
-    span = tied = clipped = 0
+def breakpoint_reads(bam, contig, pos, args, empty_names=frozenset()):
+    span = tied = clipped = empty = 0
     reads = []
     z0, z1 = max(0, pos - args.zoom), pos + args.zoom
     for r in bam.fetch(contig, z0, z1):
@@ -157,10 +227,27 @@ def breakpoint_reads(bam, contig, pos, args):
         clip_here = ((lc >= args.min_clip and abs(r.reference_start - pos) <= args.clip_tol) or
                      (rc >= args.min_clip and abs(r.reference_end - pos) <= args.clip_tol))
         clipped += clip_here
+        is_empty = r.query_name in empty_names
+        empty += is_empty
         if len(reads) < args.max_reads:
             reads.append([r.reference_start, r.reference_end, r.mapping_quality, lc, rc,
-                          int(sp), int(clip_here)])
-    return {"span": span, "tied": tied, "clipped": clipped, "reads": reads, "z0": z0, "z1": z1}
+                          int(sp), int(clip_here), int(is_empty)])
+    return {"span": span, "tied": tied, "clipped": clipped, "empty": empty, "reads": reads,
+            "z0": z0, "z1": z1}
+
+
+def carrier_fraction(track):
+    """span / (span + empty) over the segment's breakpoints, or None where there is neither.
+
+    The counted empty evidence from assess (which includes empty_remap) is used when it is
+    there, since that is what the call itself saw; otherwise the reads found here. This is a
+    recomputation for the eye and is close to, not identical with, the call's own
+    carrier_frac_empty in states.tsv: that one counts the junction reads detect_state used
+    (bridging pairs included), this one only the reads this view drew."""
+    empty = track["empty"]["counted"].get("empty", track["empty"]["n"])
+    span = sum(c["span"] for c in track["bps"].values())
+    total = span + empty
+    return round(span / total, 3) if total else None
 
 
 def read_states(call_dir, segs):
@@ -227,6 +314,9 @@ def main(argv=None):
     lineage = read_lineage(args.taxonomy, contigs)
     card = read_card(args.card, contigs)
 
+    es_ids = {x for c in ("empty_site_1", "empty_site_2") if c in ev.columns for x in ev[c] if x}
+    empty_counts = {s: read_empty_counts(args.assess_dir, s, es_ids) for s in bams}
+
     seg_of = {}     # (event_id, contig) -> segment_id (segment coords may be snapped, so not by position)
     if args.call_dir:
         sg = pd.read_csv(os.path.join(args.call_dir, "segments.tsv"), sep="\t", dtype=str,
@@ -261,17 +351,28 @@ def main(argv=None):
                 if b and b in bps.index:
                     bplist.append({"id": b, "pos": int(bps.loc[b, "pos"]), "side": bps.loc[b, "side"]})
             seg = seg_of.get((eid, contig), "")
+            es_id = e.get(f"empty_site_{i}", "")
+            # empty-site evidence needs both breakpoints: a contig-end region has no empty site
+            has_empty = len(bplist) == 2
             tracks = []
             for s in samples.itertuples():
                 if s.sample not in bams:
                     continue
                 bam = bams[s.sample]
+                emp = (empty_support(bam, contig, s0, s1, args) if has_empty
+                       else {"split": set(), "pairs": set(), "names": set()})
                 tr = {"sample": s.sample, "timepoint": s.timepoint, "compartment": s.compartment,
                       "depth": depth_track(bam, contig, w0, w1, args.bins, args),
-                      "bps": {b["id"]: breakpoint_reads(bam, contig, b["pos"], args) for b in bplist}}
+                      "empty": {"split": len(emp["split"]), "pairs": len(emp["pairs"]),
+                                "n": len(emp["names"]),
+                                "counted": empty_counts.get(s.sample, {}).get(es_id, {})},
+                      "bps": {b["id"]: breakpoint_reads(bam, contig, b["pos"], args, emp["names"])
+                              for b in bplist}}
+                tr["carrier_frac"] = carrier_fraction(tr)
                 tracks.append(tr)
             sides.append({"contig": contig, "length": L, "shared": [s0, s1], "window": [w0, w1],
-                          "segment": seg, "breakpoints": bplist, "lineage": lineage.get(contig, ""),
+                          "segment": seg, "empty_site": es_id, "breakpoints": bplist,
+                          "lineage": lineage.get(contig, ""),
                           "args": card.get(contig, []), "states": states.get(seg, []),
                           "tracks": tracks})
         events.append({"event_id": eid, "identity": e.get("identity", ""), "refined": e.get("refined", ""),
@@ -293,9 +394,9 @@ PAGE = r"""<!DOCTYPE html>
 <title>kairos breakpoint view</title>
 <style>
 :root{--fg:#1d2433;--muted:#6b7280;--line:#d6dae1;--bg:#fff;--panel:#f6f7f9;--hi:#2f5d9e;--all:#b9c8e0;
---seg:#e9a23b;--span:#1f8a5b;--tied:#9aa3b2;--clip:#c2412d;--read:#7b8aa3}
+--seg:#e9a23b;--span:#1f8a5b;--tied:#9aa3b2;--clip:#c2412d;--read:#7b8aa3;--empty:#8257c9}
 @media (prefers-color-scheme:dark){:root{--fg:#e6e8ec;--muted:#9aa3b2;--line:#353b47;--bg:#15181e;
---panel:#1d2129;--hi:#7aa7e8;--all:#3a4a66;--seg:#e0a040;--span:#4cc38a;--tied:#6b7280;--clip:#f06b55;--read:#5c6b85}}
+--panel:#1d2129;--hi:#7aa7e8;--all:#3a4a66;--seg:#e0a040;--span:#4cc38a;--tied:#6b7280;--clip:#f06b55;--read:#5c6b85;--empty:#a98ae0}}
 body{margin:0;font:13px/1.45 system-ui,sans-serif;color:var(--fg);background:var(--bg)}
 header{padding:12px 18px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 h1{font-size:15px;margin:0 12px 0 0}
@@ -323,6 +424,7 @@ svg{display:block}
 <span><i style="background:var(--seg)"></i>shared segment</span>
 <span><i style="background:var(--span)"></i>spanning read</span>
 <span><i style="background:var(--clip)"></i>clipped at breakpoint</span>
+<span><i style="background:var(--empty)"></i>empty-site read (no segment)</span>
 <span><i style="background:var(--read)"></i>other read</span></span>
 </header>
 <main id="m"></main>
@@ -356,6 +458,16 @@ function side(s){
    return `<td class="${c==='state'?'st-'+v:''}">${esc(v)}</td>`}).join('')+'</tr>'});
   d.insertAdjacentHTML('beforeend',t+'</table>');
  }
+ if(s.empty_site){
+  let t=`<div class="meta" style="margin-top:6px">Carrier vs empty site (${esc(s.empty_site)}): spanning reads carry the segment, empty reads skip it. <i>counted</i> is what assess counted (includes the second-pass remap); <i>found here</i> is recomputed from the BAM without it.</div>`;
+  t+='<table><tr><th>timepoint</th><th>compartment</th><th>sample</th><th>span (both bp)</th><th>empty counted</th><th>split</th><th>pairs</th><th>remap</th><th>empty found here</th><th>carrier (view)</th></tr>';
+  s.tracks.forEach(t2=>{const c=t2.empty.counted||{}, sp=Object.values(t2.bps).reduce((a,x)=>a+x.span,0);
+   const g=v=>v===undefined?'–':v;
+   t+=`<tr><td>${esc(t2.timepoint)}</td><td>${esc(t2.compartment)}</td><td>${esc(t2.sample)}</td><td>${sp}</td>`
+    +`<td>${g(c.empty)}</td><td>${g(c.empty_split)}</td><td>${g(c.empty_pairs)}</td><td>${g(c.empty_remap)}</td>`
+    +`<td>${t2.empty.n}</td><td>${t2.carrier_frac===null?'–':t2.carrier_frac}</td></tr>`});
+  d.insertAdjacentHTML('beforeend',t+'</table>');
+ }
  const W=Math.min(1100,window.innerWidth-80), lab=190, pw=W-lab, rowH=46, gap=8;
  const n=s.tracks.length, H=24+n*(rowH+gap);
  const svg=el('svg',{width:W,height:H});
@@ -368,19 +480,20 @@ function side(s){
   const y0=24+i*(rowH+gap), dp=t.depth, nb=dp.all.length, mx=Math.max(1e-9,...dp.all.map(f)), bw=pw/nb;
   const l=el('text',{x:0,y:y0+14,'font-size':11,fill:css('--fg')},svg);l.textContent=`${t.timepoint} ${t.compartment}`;
   const l2=el('text',{x:0,y:y0+28,'font-size':10,fill:css('--muted')},svg);l2.textContent=t.sample.length>28?t.sample.slice(0,27)+'…':t.sample;
-  const l3=el('text',{x:0,y:y0+41,'font-size':10,fill:css('--muted')},svg);l3.textContent=`max ${Math.max(...dp.all).toFixed(1)}x${dp.capped?' (capped)':''}`;
+  const cf=t.carrier_frac===null?'':` · carrier ${t.carrier_frac}`;
+  const l3=el('text',{x:0,y:y0+41,'font-size':10,fill:css('--muted')},svg);l3.textContent=`max ${Math.max(...dp.all).toFixed(1)}x${dp.capped?' (capped)':''}${cf}`;
   dp.all.forEach((v,k)=>{const hh=f(v)/mx*rowH;if(hh>0)el('rect',{x:lab+k*bw,y:y0+rowH-hh,width:bw+.3,height:hh,fill:css('--all')},svg)});
   dp.hi.forEach((v,k)=>{const hh=f(v)/mx*rowH;if(hh>0)el('rect',{x:lab+k*bw,y:y0+rowH-hh,width:bw+.3,height:hh,fill:css('--hi')},svg)});
   el('line',{x1:lab,x2:W,y1:y0+rowH,y2:y0+rowH,stroke:css('--line')},svg);
   s.breakpoints.forEach(b=>{const x=X(b.pos), c=t.bps[b.id];
    el('line',{x1:x,x2:x,y1:y0,y2:y0+rowH,stroke:css('--clip'),'stroke-dasharray':'3 2'},svg);
    const tt=el('text',{x:x+(b.side==='L'?-4:4),y:y0+10,'font-size':10,'text-anchor':b.side==='L'?'end':'start',fill:css('--fg')},svg);
-   tt.textContent=`span ${c.span} · tied ${c.tied} · clip ${c.clipped}`;});
+   tt.textContent=`span ${c.span} · tied ${c.tied} · clip ${c.clipped}${c.empty?' · empty '+c.empty:''}`;});
  });
  d.appendChild(svg);
  if(s.breakpoints.length){
   const z=document.createElement('div');z.className='meta';z.style.marginTop='8px';
-  z.textContent=`Reads within ±${D.meta.zoom} bp of each breakpoint (up to ${D.meta.max_reads} per sample; thin = MAPQ < ${D.meta.junction_min_mapq}, end ticks = soft clips)`;
+  z.textContent=`Reads within ±${D.meta.zoom} bp of each breakpoint (up to ${D.meta.max_reads} per sample; thin = MAPQ < ${D.meta.junction_min_mapq}, end ticks = soft clips). Per sample: span/tied/clipped/empty.`;
   d.appendChild(z);
   const wrap=document.createElement('div');wrap.style.display='flex';wrap.style.gap='14px';wrap.style.flexWrap='wrap';
   s.breakpoints.forEach(b=>wrap.appendChild(zoom(s,b)));
@@ -397,11 +510,12 @@ function zoom(s,b){
  const svg=el('svg',{width:W,height:y});
  const tt=el('text',{x:0,y:11,'font-size':11,fill:css('--fg')},svg);tt.textContent=`${b.id} (${b.side}) at ${b.pos.toLocaleString()}`;
  parts.forEach(p=>{const {c,t}=p, X=x=>lab+(x-c.z0)/(c.z1-c.z0)*pw;
-  const l=el('text',{x:0,y:p.y+9,'font-size':10,fill:css('--muted')},svg);l.textContent=`${t.timepoint} ${t.compartment} (${c.span}/${c.tied}/${c.clipped})`;
+  const l=el('text',{x:0,y:p.y+9,'font-size':10,fill:css('--muted')},svg);l.textContent=`${t.timepoint} ${t.compartment} (${c.span}/${c.tied}/${c.clipped}/${c.empty||0})`;
   const sx0=Math.max(c.z0,s.shared[0]), sx1=Math.min(c.z1,s.shared[1]);
   if(sx1>sx0)el('rect',{x:X(sx0),y:p.y,width:X(sx1)-X(sx0),height:p.h,fill:css('--seg'),opacity:.13},svg);
   el('line',{x1:X(b.pos),x2:X(b.pos),y1:p.y-2,y2:p.y+p.h+2,stroke:css('--clip'),'stroke-dasharray':'3 2'},svg);
-  p.rows.forEach(([k,r])=>{if(k>=40)return;const yy=p.y+k*lane+1, col=r[5]?css('--span'):r[6]?css('--clip'):css('--read');
+  p.rows.forEach(([k,r])=>{if(k>=40)return;const yy=p.y+k*lane+1,
+   col=r[7]?css('--empty'):r[5]?css('--span'):r[6]?css('--clip'):css('--read');
    el('line',{x1:X(Math.max(c.z0,r[0])),x2:X(Math.min(c.z1,r[1])),y1:yy,y2:yy,stroke:col,'stroke-width':r[2]<D.meta.junction_min_mapq?0.8:2},svg);
    if(r[3]>=D.meta.min_clip&&r[0]>=c.z0)el('line',{x1:X(r[0]),x2:X(r[0]),y1:yy-1.5,y2:yy+1.5,stroke:css('--clip'),'stroke-width':1.5},svg);
    if(r[4]>=D.meta.min_clip&&r[1]<=c.z1)el('line',{x1:X(r[1]),x2:X(r[1]),y1:yy-1.5,y2:yy+1.5,stroke:css('--clip'),'stroke-width':1.5},svg);});
