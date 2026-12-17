@@ -343,7 +343,14 @@ compartment, not by date (`call.order_by: compartment`, with `compartment_order`
   which drops the `@SQ` header and gives one primary per part, i.e. no competitive mapping. Now
   `-I 1000G`. Not yet run at full size. `run_derep_detect` also had no resources of its own and
   now gets 128 G, a figure extrapolated from simulated data. `run_regions` and `build_features`
-  are still on the 16 G / 12 h default. Temp files moved off `/tmp` (261 GB free on a node).
+  are still on the 16 G / 12 h default.
+- **Small writes to BioCloud's `/projects` are ~20x slower (2026-12-17).** `dd` on bio-node02:
+  128 KB writes 2.0 MB/s, 16 MB writes 43.6 MB/s (reads 16 and 30). `merge_results` (`cat`, 128 KB)
+  ran at 1.2 MB/s, i.e. hours for 18.9 GB. `merge_results` and `align` now write through
+  `dd bs=16M`; the unsorted BAM sits next to the final one and only sort parts use `align_tmpdir`,
+  since `/tmp` has 261 GB free. `stage_catalogue` likely has the same problem, not yet changed
+  because editing it would rerun Prodigal (~9 h). Cause not verified: `/projects` is 85% full, and
+  CephFS forces synchronous writes when the cluster is flagged near-full; ask the admins.
 
 **Known gaps, not yet addressed:**
 

@@ -161,8 +161,13 @@ rule merge_results:
         faa=f"{DET}.faa",
         ffn=f"{DET}.ffn",
         gff=f"{DET}.gff"
+    # dd collects cat's 128 KB writes into 16 MB ones: on BioCloud's CephFS that is 44 MB/s, not 2
     shell:
-        "cat {input.faa} > {output.faa} && cat {input.ffn} > {output.ffn} && cat {input.gff} > {output.gff}"
+        """
+        cat {input.faa} | dd of={output.faa} bs=16M iflag=fullblock status=none
+        cat {input.ffn} | dd of={output.ffn} bs=16M iflag=fullblock status=none
+        cat {input.gff} | dd of={output.gff} bs=16M iflag=fullblock status=none
+        """
 
 
 # ── Generate ORF coordinate table from Prodigal headers ───────────────────────

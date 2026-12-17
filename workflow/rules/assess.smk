@@ -50,7 +50,11 @@ SORT_MEM_MB = int(config["sort_mem_mb"])   # per sort thread
 # stopped writing temp files, so the pause is inside samtools sort, whatever the disk.
 # strobealign has no backpressure (it buffers output it cannot write), so the aligner now
 # writes a fast-compressed unsorted BAM (samtools view never pauses) and sorting runs after
-# it. Peak disk in the temp dir: about 2x the final BAM.
+# it.
+# Aalborg West 2026-12-17: small writes to CephFS ran at 2 MB/s, 16 MB writes at 44 MB/s, and
+# /tmp (261 GB free) is too small for both copies of a deep long-read sample. So the unsorted
+# BAM always goes next to the final one and both are written through dd in 16 MB blocks; only
+# the sort parts (about 1x the final BAM) go to align_tmpdir.
 SORT_TMPDIR = config.get("align_tmpdir") or ""
 
 def _cat_mb(input):
@@ -135,10 +139,13 @@ rule align:
         """
         mkdir -p {params.tmpbase}
         T=$(mktemp -d {params.tmpbase}/{wildcards.sample}.sort.XXXXXX)
-        trap 'rm -rf "$T"' EXIT
-        {params.cmd} | samtools view -1 -@ {params.sort_threads} -o "$T/unsorted.bam" -
-        samtools sort -@ {params.sort_threads} -m {SORT_MEM_MB}M -T "$T/part" -o {output.bam} "$T/unsorted.bam"
-        rm -f "$T/unsorted.bam"
+        U={output.bam}.unsorted
+        trap 'rm -rf "$T" "$U"' EXIT
+        {params.cmd} | samtools view -1 -@ {params.sort_threads} - \
+            | dd of="$U" bs=16M iflag=fullblock status=none
+        samtools sort -@ {params.sort_threads} -m {SORT_MEM_MB}M -T "$T/part" -O bam "$U" \
+            | dd of={output.bam} bs=16M iflag=fullblock status=none
+        rm -f "$U"
         samtools index {output.bam}
         """
 
