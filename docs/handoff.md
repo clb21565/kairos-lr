@@ -337,6 +337,14 @@ compartment, not by date (`call.order_by: compartment`, with `compartment_order`
   `derep.scale`, **not** contig count: 22 Gbp at the default scale 50 is ~440 M hashes. Now
   scale 200 (~110 M hashes, ~30 G) with 250 G / 24 h in the profile.
 
+- **minimap2 splits its index every 8 Gbp (2026-12-17).** Both `align` jobs failed with
+  `no SQ lines present in the header`: the dereplicated catalogue is 297,065 contigs, 11.34 Gbp
+  (the input FASTA is 12 GB, not the ~22 GB written above), so minimap2 built a multi-part index,
+  which drops the `@SQ` header and gives one primary per part, i.e. no competitive mapping. Now
+  `-I 1000G`. Not yet run at full size. `run_derep_detect` also had no resources of its own and
+  now gets 128 G, a figure extrapolated from simulated data. `run_regions` and `build_features`
+  are still on the 16 G / 12 h default. Temp files moved off `/tmp` (261 GB free on a node).
+
 **Known gaps, not yet addressed:**
 
 - The five report tools (`event_dossier`, `taxon_movement`, `breakpoint_view`, `call_funnel`,

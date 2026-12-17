@@ -38,6 +38,10 @@ set-resources:
   derep_catalogue_kmer:
     mem_mb: 250000
     runtime: 1440
+  # all-vs-all join of the ORF clusters in pandas. Simulated data: ~1.5 KB per ORF at 5% shared
+  # ORFs (0.88 GB for 600 k), more with more sharing, so 16 G is too small for ~10 M ORFs.
+  run_derep_detect:
+    mem_mb: 128000
   taxonomy_contigs:
     mem_mb: 650000     # GTDB mmseqs taxonomy; 350G was too small
     runtime: 4320

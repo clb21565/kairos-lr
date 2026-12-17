@@ -108,7 +108,10 @@ def align_command(wc, input, threads):
         return (f"strobealign -t {threads} --use-index -r {ASSESS['short_read_length']}"
                 f" {input.ref} {reads}")
     preset = ASSESS["long_read_presets"][rt]
-    return f"minimap2 -ax {preset} --secondary=yes -N 5 -t {threads} {input.ref} {reads}"
+    # -I keeps the index in one part. minimap2 splits it every 8 Gbp by default and maps each read
+    # to each part on its own: no @SQ header (samtools view rejects the stream), and one primary
+    # per part, so mapping is no longer competitive. Aalborg West (11.3 Gbp) failed on this.
+    return f"minimap2 -ax {preset} -I 1000G --secondary=yes -N 5 -t {threads} {input.ref} {reads}"
 
 
 rule align:

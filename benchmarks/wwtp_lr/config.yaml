@@ -78,4 +78,6 @@ call:
   lineage_filter: discordant
   use_taxonomy: true
 
-align_tmpdir: /tmp/kairos
+# Temp files go next to the BAM (the default), not node-local /tmp: align needs about 2x the final
+# BAM, AAAS11 is 108 GB of gzipped reads, and /tmp on a BioCloud node has 261 GB free (2026-12-17).
+align_tmpdir: ""
