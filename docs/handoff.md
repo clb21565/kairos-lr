@@ -369,6 +369,17 @@ compartment, not by date (`call.order_by: compartment`, with `compartment_order`
 
 **Known gaps, not yet addressed:**
 
+- **Mixed short + long runs get one junction-class scale (2026-12-18).** Classes are built once
+  per catalogue, so a run with both read types is classed at ±75 bp (`junction_class_half.short`).
+  Both are still counted and called (`detect_state` does not look at read type; `pool:
+  observation` sums them), but long reads lose the copy their placement told apart, and
+  `block_absent` blocks more breakpoints than long reads alone would need. It is not the other
+  way round because pooling sums short and long reads per breakpoint, which needs both counted
+  over one set of loci: short-read classes stay correct for short reads, while long-read classes
+  would undercount short-read ties and could produce false absent calls. A real fix keeps class
+  counts per read type and combines them in `detect_state` before calling. Today the Snakefile
+  only warns. Aalborg West (ONT only) is not affected.
+
 - The five report tools (`event_dossier`, `taxon_movement`, `breakpoint_view`, `call_funnel`,
   `call_report`) all key on `timepoint`, which is a constant (2026-01-01) in a
   compartment-ordered run. Their tables will be vacuous or mislabelled until they report
