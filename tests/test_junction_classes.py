@@ -195,3 +195,37 @@ def test_junction_shared_with_other_lineage_is_ambiguous(tmp_path):
     assert out.empty and list(ex["reason"]) == ["ambiguous_host"]
     out, _ = run_insitu(tmp_path, {"R": R, "D": D, "X": other}, mode="keep")
     assert len(out) == 1 and out.iloc[0]["recipient_junction_discordant"] == 1
+
+
+def test_long_read_window_separates_copies_a_long_read_would_tell_apart(tmp_path):
+    """At +-75 bp, Q, O (500 bp of the host flank) and D (1200 bp, identical over +-1 kb) are one
+    class. At the long-read scale (+-1000, asm5) only D stays with Q: a long read crossing O's
+    junction reaches past the 500 shared bp and is placed on O by itself."""
+    host, elem = rand(2000, 1), rand(1500, 2)
+    seqs = {"Q": host + elem + rand(1000, 3),
+            "O": rand(1000, 4) + rc(host[-500:] + elem) + rand(800, 5),     # junction at 2500
+            "D": rand(900, 9) + host[-1200:] + elem[:1200] + rand(700, 10)}  # junction at 2100
+    fa = tmp_path / "cat.fa"
+    fa.write_text("".join(f">{n}\n{s}\n" for n, s in seqs.items()))
+    pysam.faidx(str(fa))
+    pd.DataFrame([dict(bp_id="B1", contig="Q", pos=2000, side="L"),
+                  dict(bp_id="B2", contig="O", pos=2500, side="R")]).to_csv(
+        tmp_path / "bps.tsv", sep="\t", index=False)
+
+    def run(half):
+        jc.main(["--catalogue", str(fa), "--breakpoints", str(tmp_path / "bps.tsv"), "--half", str(half),
+                 "--out-classes", str(tmp_path / f"c{half}.tsv"), "--out-loci", str(tmp_path / f"l{half}.tsv")])
+        return (pd.read_csv(tmp_path / f"c{half}.tsv", sep="\t").set_index("bp_id"),
+                pd.read_csv(tmp_path / f"l{half}.tsv", sep="\t"))
+
+    c, l = run(75)
+    assert c.at["B1", "junction_class"] == c.at["B2", "junction_class"]
+    assert c.at["B1", "n_loci"] == 3 and set(l["contig"]) == {"Q", "O", "D"}
+
+    c, l = run(1000)
+    assert c.at["B1", "junction_class"] != c.at["B2", "junction_class"]
+    assert c.at["B1", "status"] == "shared" and c.at["B1", "n_loci"] == 2 and c.at["B1", "n_bps"] == 1
+    assert set(l["contig"]) == {"Q", "D"}
+    d = l.set_index("contig").loc["D"]
+    assert abs(d["pos"] - 2100) <= 10 and d["strand"] == "+"
+    assert c.at["B2", "status"] == "unique"

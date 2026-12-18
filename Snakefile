@@ -82,6 +82,17 @@ FEATURES = config["features"]
 ASSESS = config["assess"]
 # shared junction classes (junction_classes.py): on unless assess.junction_classes is false
 JCLASS = bool(ASSESS.get("junction_classes", True))
+# Junction classes are built once per catalogue, at the scale of the run's reads: a +-75 bp window
+# for short reads, a wider one for long reads, which see kilobases past the junction and so do not
+# confuse copies that differ within that reach. A run mixing both is classed at the short scale,
+# the only one at which short reads' ties are pooled (long reads are then over-pooled, never lost).
+_JC_HALF = ASSESS.get("junction_class_half") or {}
+_RTYPES = set(SAMPLES["read_type"]) if SAMPLES is not None else set()
+JCLASS_SCALE = "long" if _RTYPES and not _RTYPES & {"short_pe", "short_se"} else "short"
+JCLASS_HALF = int(_JC_HALF.get(JCLASS_SCALE) or ASSESS.get("window_half", 75))
+if JCLASS and _RTYPES & {"short_pe", "short_se"} and _RTYPES - {"short_pe", "short_se"}:
+    print(f"junction classes: short and long reads on one catalogue, classed at the short-read scale "
+          f"(+-{JCLASS_HALF} bp); long-read counts are pooled more than they need be", file=sys.stderr)
 
 # ── Call parameters (detect_state.py, insitu.py) ────────────────────────────
 CALL = config["call"]

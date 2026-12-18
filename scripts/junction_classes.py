@@ -9,7 +9,7 @@ and an "absent" call can be wrong. The original kairos assess avoided this by de
 150 bp windows before salmon; this is the same idea, applied to the BAM kairos-lr already has.
 
 For every breakpoint the window of +-(--half) bp around it is aligned back to the whole
-catalogue (mappy, sr preset, secondary hits kept). Every full-length hit with identity >=
+catalogue (mappy, secondary hits kept). Every full-length hit with identity >=
 --min-identity is a locus that carries the same junction: contig, junction position, strand.
 Loci within --snap bp on one contig are merged, and breakpoints sharing a locus are joined, so
 a junction class is a set of breakpoints plus every locus of their windows. count_features.py
@@ -25,6 +25,14 @@ Outputs:
   junction_classes.tsv  bp_id, junction_class, status, n_loci, n_contigs, n_bps
   junction_loci.tsv     junction_class, contig, pos, strand, bp_ids (only classes with >= 2 loci;
                         what count_features.py counts at)
+
+The window should be the read's scale, because a class claims "a read across this junction cannot
+tell these loci apart". For 150 bp short reads that is +-75 bp. A long read crossing the junction
+carries kilobases of flank and is placed uniquely (MAPQ > 0) wherever the copies differ within
+that reach, so +-75 bp windows join loci the reads never confused: pooled counts lose the host
+resolution long reads exist for, and call.shared_junction blocks absent calls for nothing. Long-read
+runs therefore use a wider window (assess.junction_class_half.long); --preset auto aligns windows
+up to 500 bp with the sr preset and longer ones with asm5 (assembly-to-reference, < 1% divergence).
 
 Coordinates are 0-based; a junction at pos lies between bases pos-1 and pos.
 """
@@ -44,7 +52,10 @@ def parse_args(argv=None):
                                 formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("--catalogue", required=True, help="catalogue FASTA (indexed, .fai next to it)")
     p.add_argument("--breakpoints", required=True, help="breakpoints.tsv from build_features.py")
-    p.add_argument("--half", type=int, default=75, help="window half width around each breakpoint")
+    p.add_argument("--half", type=int, default=75,
+                   help="window half width around each breakpoint: the read's scale (75 short, ~1000 long)")
+    p.add_argument("--preset", default="auto",
+                   help="mappy preset for the windows; auto: sr up to a 500 bp window, asm5 beyond")
     p.add_argument("--min-identity", type=float, default=0.99, help="identity of a full-length window hit")
     p.add_argument("--end-tolerance", type=int, default=3, help="query bp a full-length hit may leave unaligned")
     p.add_argument("--max-loci", type=int, default=500, help="hits kept per window (more: status repeat)")
@@ -152,10 +163,11 @@ def main(argv=None):
     fa = pysam.FastaFile(a.catalogue)
     lens = dict(zip(fa.references, fa.lengths))
     sys.stderr.write(f"indexing {a.catalogue}\n")
-    aligner = mappy.Aligner(a.catalogue, preset="sr", best_n=a.max_loci + 1, n_threads=a.threads)
+    preset = a.preset if a.preset != "auto" else ("sr" if 2 * a.half <= 500 else "asm5")
+    aligner = mappy.Aligner(a.catalogue, preset=preset, best_n=a.max_loci + 1, n_threads=a.threads)
     if not aligner:
         sys.exit(f"could not index {a.catalogue}")
-    sys.stderr.write(f"mapping {len(bps)} junction windows (+-{a.half} bp)\n")
+    sys.stderr.write(f"mapping {len(bps)} junction windows (+-{a.half} bp, preset {preset})\n")
 
     # pysam FastaFile is not thread-safe: read all windows first
     rows = []

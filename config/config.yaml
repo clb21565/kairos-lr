@@ -157,6 +157,13 @@ assess:
                                   # windows are identical, so reads cannot say which copy): no read
                                   # is lost to a copy elsewhere (junction_classes.py; original kairos
                                   # dereplicated its windows for the same reason)
+  junction_class_half:            # window half width the classes are built at: the reads' scale.
+    short: 75                     #   A 150 bp read cannot tell copies identical over 150 bp apart;
+    long: 1000                    #   a long read carries kb of flank and is placed uniquely (MAPQ > 0)
+                                  #   wherever copies differ within +-1 kb, so 150 bp windows over-join
+                                  #   (Aalborg West: 57% of breakpoints shared at +-75). long applies
+                                  #   when every sample is long-read; a mixed run uses short. Windows
+                                  #   over 500 bp are aligned with the asm5 preset instead of sr.
   junction_class_identity: 0.99   # identity of a full-length window hit that counts as a copy
   junction_class_max_loci: 500    # copies listed per window; more: class status repeat
 

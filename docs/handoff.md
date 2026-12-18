@@ -352,6 +352,21 @@ compartment, not by date (`call.order_by: compartment`, with `compartment_order`
   because editing it would rerun Prodigal (~9 h). Cause not verified: `/projects` is 85% full, and
   CephFS forces synchronous writes when the cluster is flagged near-full; ask the admins.
 
+- **Junction classes were built at the short-read scale (2026-12-18).** `junction_classes.py`
+  used ±`window_half` (75 bp) with the sr preset whatever the reads. On Aalborg West that put
+  1,591,785 of 2,811,690 breakpoints (56.6%) in shared classes (unique 1,219,882, repeat 23), in
+  682,117 classes with ≥ 2 loci, 89% of them inside one sample's assembly (myloasm keeps strain
+  haplotypes apart). 286,888 shared breakpoints are the only breakpoint in their class: the other
+  loci carry the junction where detect placed no breakpoint. A 150 bp window is a tie only for a
+  150 bp read; a long read carries kb of flank, so these classes pool reads that were never
+  ambiguous and `block_absent` blocks calls for nothing. Now `assess.junction_class_half`
+  (`short: 75`, `long: 1000`, asm5 preset beyond a 500 bp window), long when every sample is
+  long-read. **Unmeasured:** how much the class count falls at ±1000 on this catalogue, and whether
+  `window_reads_tied` ≈ 0 at the ±75 shared breakpoints in the running `count_features` output —
+  that is the direct test that the reads were never tied. 1000 is a judgement (reads counted need
+  ≥ 100 bp overhang; ONT reads are mostly ≫ 2 kb), not a measurement. mappy always builds a
+  single-part index, so the 8 Gbp split that broke `align` did not touch junction classes.
+
 **Known gaps, not yet addressed:**
 
 - The five report tools (`event_dossier`, `taxon_movement`, `breakpoint_view`, `call_funnel`,

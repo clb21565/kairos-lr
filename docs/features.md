@@ -153,11 +153,12 @@ A junction read only says "this junction sequence is in the sample". If the same
 occurs in several catalogue contigs, the aligner puts each read on one copy at random or ties
 it (MAPQ 0), so the breakpoint's own count loses reads and an `absent` call can be wrong. The
 original kairos assess avoided this by clustering its 150 bp windows at 99% before salmon.
-`junction_classes.py` does the same on the catalogue: the window of ±`assess.window_half` (75)
-bp around every breakpoint is aligned back to the whole catalogue (mappy, sr preset, secondary
-hits kept), and every full-length hit with identity ≥ `assess.junction_class_identity` (0.99)
+`junction_classes.py` does the same on the catalogue: the window of ±`assess.junction_class_half` bp
+around every breakpoint is aligned back to the whole catalogue (mappy, secondary hits kept), and every full-length hit with identity ≥ `assess.junction_class_identity` (0.99)
 is a **locus** carrying the same junction. Breakpoints that share a locus form one **junction
-class**. Loci need not be breakpoints: a contig can carry the junction where detect placed no
+class**. The window is the reads' scale: ±75 bp (sr preset) for short reads, ±1000 bp (asm5 preset)
+when every sample is long-read, since a long read is placed uniquely wherever copies differ within
+its reach and a 150 bp window would join copies it never confuses. Loci need not be breakpoints: a contig can carry the junction where detect placed no
 breakpoint.
 
 `junction_classes.tsv`, one row per breakpoint:

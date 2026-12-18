@@ -109,7 +109,8 @@ Edit `config/config.yaml`. The essentials:
 | `assess.short_aligner` | `strobealign` (default) or `bwa-mem2` |
 | `assess.short_read_length` | read length the strobealign index is built for |
 | `assess.long_read_presets` | minimap2 preset per long `read_type` (`map-ont`, `map-hifi`, `lr:hq`) |
-| `assess.junction_classes`, `assess.junction_class_identity`, `assess.junction_class_max_loci` | count junction windows that occur at several catalogue loci together (default on; ≥ 99% over the full 150 bp window; at most 500 copies listed) |
+| `assess.junction_classes`, `assess.junction_class_identity`, `assess.junction_class_max_loci` | count junction windows that occur at several catalogue loci together (default on; ≥ 99% over the full window; at most 500 copies listed) |
+| `assess.junction_class_half` (`short`, `long`) | window half width the classes are built at, the reads' scale: ±75 bp for short reads, ±1000 bp when every sample is long-read (a mixed run uses `short`) |
 | `call.observed_compartments` / `call.prior_compartments` | where recipients are looked for / what counts as seen before (empty = all compartments) |
 | `call.min_reads`, `call.alpha`, `call.absent_fraction` | detection limit: ≥ *k* junction reads per boundary; absent when P(< *k* reads \| carried) ≤ α |
 | `call.min_boundaries`, `call.contig_min_breadth`, `call.contig_breadth_ratio` | present needs this many boundaries (2 = internal regions) and the host contig's own sequence covered |

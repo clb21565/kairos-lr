@@ -69,6 +69,11 @@ properties:
       window_half:       {type: integer, minimum: 1, default: 75}
       window_min_aligned: {type: integer, minimum: 1, default: 100}
       junction_classes:  {type: boolean, default: true}
+      junction_class_half:
+        type: object
+        properties:
+          short: {type: integer, minimum: 1, default: 75}
+          long:  {type: integer, minimum: 1, default: 1000}
       junction_class_identity: {type: number, minimum: 0, maximum: 1, default: 0.99}
       junction_class_max_loci: {type: integer, minimum: 1, default: 500}
     required: [short_aligner, short_read_length, long_read_presets, min_mapq, junction_min_mapq, overhang, max_insert, empty_tolerance, second_pass]

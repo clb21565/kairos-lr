@@ -60,7 +60,7 @@ rule junction_classes:
     log:
         f"{DET}.features/junction_classes.log"
     params:
-        half=ASSESS.get("window_half", 75),
+        half=JCLASS_HALF,
         identity=ASSESS.get("junction_class_identity", 0.99),
         max_loci=ASSESS.get("junction_class_max_loci", 500)
     threads: THREADS
