@@ -389,6 +389,91 @@ compartment, not by date (`call.order_by: compartment`, with `compartment_order`
   the assemblies alone, before any mapping. (SBR, for comparison: 76% of junctions shared at a
   median of 13 loci; 15% of mphA carriers have under 500 bp of non-element sequence.)
 
+## 2026-12-18, junction classes on long reads: measurements, corrections, open questions
+
+Explainer with figures (definitions, window size, pipeline, read counts, short vs long reads):
+https://claude.ai/artifact/DHrcheFTC786akcsaoeyBn
+
+**Aalborg West at ±75 bp (the classes the finished counts were made with).** 2,811,690
+breakpoints: shared 1,591,785 (56.6%), unique 1,219,882, repeat 23. 682,117 classes with ≥ 2
+loci, 89% of them with every locus in one sample's assembly. 286,888 shared breakpoints are alone
+in their class (`n_bps` 1): the other loci carry the junction where no contig pair diverged, so
+detect placed no breakpoint there. `count_features` ran over 16 h per sample on 1 CPU (48 h limit).
+
+| sample | status | breakpoints | with_span | span | tied | tied ÷ (span + tied) |
+|---|---|---|---|---|---|---|
+| AAI9 (INF) | unique | 1,219,882 | 283,646 | 3,382,515 | 153,423 | 4.3% |
+| AAI9 (INF) | shared | 1,591,785 | 485,338 | 9,276,891 | 5,924,710 | **39%** |
+| AAAS11 (AS) | unique | 1,219,882 | 1,086,907 | 11,301,808 | 13,087 | 0.1% |
+| AAAS11 (AS) | shared | 1,591,785 | 1,420,151 | 22,325,272 | 1,972,819 | 8.1% |
+
+`span` and `tied` are read totals over the group's breakpoints, `with_span` counts breakpoints.
+The two read groups do not overlap (MAPQ ≥ 1 vs 0), though their rules differ slightly (span:
+≥ 100 bp each side; tied: ≥ 100 bp inside the 150 bp window). The influent ties 37x more even at
+unique junctions and has spanning reads at far fewer breakpoints; shorter influent reads would
+explain both, unchecked (`mean_read_len` in `breakpoint_counts.tsv`).
+
+**The window change and its risk.** `b6728cf` added `assess.junction_class_half` (short 75,
+long 1000, asm5 above a 500 bp window), long when every sample is long-read. It was pushed
+*before* the tie numbers above, which show long reads do tie. The next driver start for Aalborg
+West builds ±1000 classes and reruns `junction_classes` and both `count_features`. Now pinned:
+`junction_class_half: {long: 75}` in `benchmarks/wwtp_lr/config.yaml` until measured (the
+command line is unchanged, so nothing reruns). Mixed short + long runs use
+the short scale (known gap, below).
+
+**Corrections, kept on the record:**
+- ~~Tied ÷ span = 64% (AAI9 shared)~~: the groups are disjoint, the share is tied ÷ (span + tied)
+  = 39%.
+- ~~Small windows pool confident reads and lose host resolution~~: under `block_absent` (the
+  default) present and partial use the breakpoint's own reads (MAPQ ≥ 1); class span only blocks
+  absent. A too-small window costs blocked absent calls (lost events), not resolution. Docstring
+  in `junction_classes.py` corrected.
+- ~~±1000 windows collapse more junctions~~ (a misreading worth preventing): a larger window
+  demands a longer identical stretch, so it splits classes, never merges them.
+
+**The trade-off.** A read is tied between two copies when its overhang o is shorter than the
+copies' identical stretch d. The window declares copies with d ≥ W one class. Too small
+(W < d < o): blocked absent calls, lost events. Too large (o < d < W): truly tied reads lose
+their class, a locus can be called absent in the influent, a **false event**. The costs are
+asymmetric. Read length does not give W: a junction falls uniformly along a crossing read, so the
+share of crossing reads with overhang below W is about W ÷ mean read length (not N50).
+
+**Experiment, designed, not built.** minimap2 keeps secondaries (`--secondary=yes -N 5`), so each
+tied read in the BAM names the loci it ties with. On AAI9: for W in 75 / 250 / 1000 / 4000,
+count tied reads whose tie partners fall in different classes (cost), and breakpoints that stop
+being shared (benefit); also tie-set completeness and overhang vs read length. Outcomes: cost ~0
+at every W, a large fixed W; cost starts at some W, a measured W just below; cost and benefit
+rise together, per-read tie sets (pool and block absent only over loci a read actually ties
+with); tie sets mostly incomplete, realign with a larger `-N` or the best fixed W plus repeat
+handling. Set the acceptance bar before running (proposed: < 1% of influent breakpoints present
+in the sludge depend on split ties). Measures the counting against the aligner's own ambiguity,
+not against truth; `.tests/run_sim.py` with copies diverging at known distances would give truth.
+
+**Question 1, short reads in a class.** Present needs ≥ `min_reads` reads with MAPQ ≥ 1 at the
+breakpoint's *own* locus (spanning reads plus bridging pairs); there is no class-level present
+call. A shared breakpoint whose reads all tie can therefore never be present under
+`block_absent`, only not-absent. Short-read evidence is still placed when a read crosses a
+differing base 75-125 bp out (beyond the window, within a 150 bp read's reach) or a bridging
+pair's flank mate lands beyond the identical stretch. With `shared_junction: pool` the class
+span counts toward present, and the host is named only at the rank the candidates agree on
+(`ambiguous_host: resolve`). This is the SBR observation above (raw/credited 13-36x at shared
+junctions) seen from the calling side.
+
+**Question 2, are classes worth it for long reads?** Hypothesis (Connor): classes were built
+because short reads cannot resolve microdiversity; long reads may, making classes cost without
+benefit (the `junction_classes` mapping and counting 682k classes' loci). The 39% influent tie
+share says reads do not always resolve. Two kinds of tie must be told apart: between copies
+identical over the read's whole span (no technology resolves these; they need a class, per-read
+tie sets or stronger dereplication) and between copies that differ within the span (reads should
+resolve these; ties there mean the error rate defeats the divergence). Test: for each tied read,
+take its equal-score secondary, align the two loci over the read's span, and bin ties by
+divergence and read length. Mostly identical-copy ties: the hypothesis holds, and per-read tie
+sets from the BAM (already there, no window, no extra mapping) replace classes. Many ties
+between differing copies: classes stay for long reads. Turning classes off with nothing in their
+place is not an option on these numbers: tied reads would go uncounted and the influent could
+show false absence. Also worth timing `count_features` with and without `--junction-loci` on one
+sample, so the expense is a number.
+
 ## Working on the code
 
 - Code, unit tests, simulations and dry runs run locally. Real runs (GTDB taxonomy, full

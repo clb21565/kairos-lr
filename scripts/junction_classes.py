@@ -29,8 +29,8 @@ Outputs:
 The window should be the read's scale, because a class claims "a read across this junction cannot
 tell these loci apart". For 150 bp short reads that is +-75 bp. A long read crossing the junction
 carries kilobases of flank and is placed uniquely (MAPQ > 0) wherever the copies differ within
-that reach, so +-75 bp windows join loci the reads never confused: pooled counts lose the host
-resolution long reads exist for, and call.shared_junction blocks absent calls for nothing. Long-read
+that reach, so +-75 bp windows join loci the reads never confused, and call.shared_junction
+(block_absent) then keeps those breakpoints from ever being called absent. Long-read
 runs therefore use a wider window (assess.junction_class_half.long); --preset auto aligns windows
 up to 500 bp with the sr preset and longer ones with asm5 (assembly-to-reference, < 1% divergence).
 

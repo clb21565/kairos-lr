@@ -61,6 +61,11 @@ derep:
 assess:
   long_read_presets:
     ont: lr:hq                # R10.4 / Q20+; use map-ont for older chemistry, map-hifi for HiFi
+  # Pinned to the classes the finished counts were made with (2026-12-18): 39% of influent
+  # junction reads at shared breakpoints are tied, so ±1000 is unsafe until the tie audit in
+  # docs/handoff.md has run. Same command line as before, so a driver restart reruns nothing.
+  junction_class_half:
+    long: 75
 
 call:
   order_by: compartment
