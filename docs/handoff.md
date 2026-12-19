@@ -543,6 +543,25 @@ classes > 50 loci). Blocked at ±75: 1,442.
   events at all (per-status count of callable breakpoints over the whole of
   `AAI9.breakpoint_counts.tsv`).
 
+**Fast trials on a slice (`tools/slice_run.py`, `slurm/slice_run.sbatch`, 2026-12-19).** A full
+`count_features` is 16 h per sample, too slow between trials. The slice keeps chosen breakpoints
+(e.g. the tie audit's 4,718 plus random unique ones) closed so calls stay whole: every event with
+a seed breakpoint, with all its breakpoints and empty sites, and every locus of their ±75 classes.
+The BAMs are **cut, not remapped** (`samtools view -M -L` through pysam: whole event contigs,
+±5 kb around other loci), so every tie and secondary is the full run's. `make` cuts features,
+catalogue and BAMs; `count` and `call` run `count_features.py` / `detect_state.py` with the run's
+merged config; `verify` compares the slice's counts with the full run's row by row and fails on
+any difference: **trust a slice only after verify passes.** `count` writes the full run's
+`mean_read_len` into the slice's counts (count_features takes it from the first 100,000 reads it
+meets, which differ in a slice, and it sets λ). `seed_breakpoints.tsv` lets `tie_audit.py
+--breakpoints ... --n-bps 0` re-audit exactly the seeds: on the AAI9 seeds its summary must come
+back unchanged, a second check. Limits: the alignment is fixed (aligner settings need a remap,
+which changes ties), and classes are complete only at ±75 and larger windows. AAAS11's BAM
+exists while its full count runs, so its slice gives the sludge counts for the audited breakpoints
+early (with the slice's own read length until the full count lands; re-run `count`). Tested in
+`tests/test_slice_run.py` and on the `.tests/sim` run (counts and states identical); **not yet
+run on Aalborg West**.
+
 
 ## Working on the code
 
