@@ -529,7 +529,8 @@ classes > 50 loci). Blocked at ±75: 1,442.
 - **Reading.** Keep ±75 for Aalborg West (±250 is equal after power and would cost two 16 h
   recounts). ±1000 is strictly worse here; the `long: 1000` default from `b6728cf` and its
   config comment ("placed uniquely ... wherever copies differ within ±1 kb") are contradicted
-  by these numbers. Decision on the default is the user's, pending. The per-read tie rule (block
+  by these numbers on this influent. **Decision (user, 2026-12-19): the `long: 1000` default
+  stays**; Aalborg West keeps its ±75 pin in `benchmarks/wwtp_lr/config.yaml`. The per-read tie rule (block
   absent only where ≥ min_reads reads carry the locus) made no error on truth either, but gains
   nothing after power here: shelved for this run, may matter for a deeper influent. The
   semi-synthetic simulation (real catalogue contigs of sampled classes, mutated
@@ -558,7 +559,8 @@ meets, which differ in a slice, and it sets λ). `seed_breakpoints.tsv` lets `ti
 back unchanged, a second check. Limits: the alignment is fixed (aligner settings need a remap,
 which changes ties), and classes are complete only at ±75 and larger windows. AAAS11's BAM
 exists while its full count runs, so its slice gives the sludge counts for the audited breakpoints
-early (with the slice's own read length until the full count lands; re-run `count`). Tested in
+early (with the slice's own read length until the full count lands; re-run `count`). AAAS11's full count had run 1 d 15 h on 2026-12-19, against 16 h for AAI9; its reads
+are 108 GB against 48 GB, so ~36 h is what depth alone predicts. Tested in
 `tests/test_slice_run.py` and on the `.tests/sim` run (counts and states identical); **not yet
 run on Aalborg West**.
 
