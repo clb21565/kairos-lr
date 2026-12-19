@@ -438,7 +438,7 @@ their class, a locus can be called absent in the influent, a **false event**. Th
 asymmetric. Read length does not give W: a junction falls uniformly along a crossing read, so the
 share of crossing reads with overhang below W is about W ÷ mean read length (not N50).
 
-**Experiment, designed, not built.** minimap2 keeps secondaries (`--secondary=yes -N 5`), so each
+**Experiment, built 2026-12-19 (`tools/tie_audit.py`, `slurm/tie_audit.sbatch`), not yet run.** minimap2 keeps secondaries (`--secondary=yes -N 5`), so each
 tied read in the BAM names the loci it ties with. On AAI9: for W in 75 / 250 / 1000 / 4000,
 count tied reads whose tie partners fall in different classes (cost), and breakpoints that stop
 being shared (benefit); also tie-set completeness and overhang vs read length. Outcomes: cost ~0
@@ -473,6 +473,29 @@ between differing copies: classes stay for long reads. Turning classes off with 
 place is not an option on these numbers: tied reads would go uncounted and the influent could
 show false absence. Also worth timing `count_features` with and without `--junction-loci` on one
 sample, so the expense is a number.
+
+**The tie audit as built (2026-12-19).** One pass answers both questions. For a random sample of
+shared/repeat breakpoints (default 5,000; classes above 50 loci skipped and counted) it gathers
+every alignment, primary and secondary, spanning any locus of the ±75 class, and per W in
+75 / 250 / 1000 / 4000 reports `blocked`, `open`, `risk` (open while ≥ `min_reads` reads carry
+the junction, their credit gone to another class), `risk_new` (the cost of moving off ±75) and
+`gained` (absent calls a larger W makes possible with no read tying onto the locus: the benefit).
+Each tied read is compared with each tie partner base by base through the read (`kind`
+identical / differing, divergence, identical stretch either side of the junction): Question 2.
+Choices to know when reading it:
+- A secondary is a tie only when the primary is itself tied (MAPQ < 1) and the secondary scores
+  ≥ 0.99 of it (`--tie-frac`). Without the first condition a MAPQ 60 long read's 99.5%-identical
+  secondary counted as a tie (caught by the test).
+- Class at W is checked pairwise (own ±W window against each ±75 locus, junction_classes.py's
+  hit rule); the file's classes also join transitively. The summary reports how many file loci
+  the direct check at ±75 misses; at ±75 the file's class is used as is.
+- Reads with only a secondary at the own locus (`secondary_only`: primary outside the ±75 class)
+  show the class incomplete but are not counted as carried, since their primary's MAPQ is not
+  visible from the loci fetched.
+- `open` ignores power (`lam`): it says absent *may* be called, not that it would be.
+- The bar needs the sludge counts (AAAS11 still counting): run on AAI9 now, then
+  `--reuse` with `SLUDGE=AAAS11` re-summarises in seconds.
+
 
 ## Working on the code
 
