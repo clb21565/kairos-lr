@@ -496,6 +496,53 @@ Choices to know when reading it:
 - The bar needs the sludge counts (AAAS11 still counting): run on AAI9 now, then
   `--reuse` with `SLUDGE=AAAS11` re-summarises in seconds.
 
+**The tie audit result (AAI9, 2026-12-19): no window choice changes an influent absent call;
+±1000 adds one false one.** 4,718 shared breakpoints audited (282 of the 5,000 not, presumably
+classes > 50 loci). Blocked at ±75: 1,442.
+
+| W | gained | risk | blocked | stop_shared |
+|---|---|---|---|---|
+| 250 | 89 | 2 | 1,113 | 1,086 |
+| 1000 | 144 | 35 | 687 | 2,491 |
+| 4000 | 180 | 75 | 250 | 3,913 |
+
+- Question 2: 23,591 tie pairs, 54% identical over the read, 46% differing by a median 0.41%
+  with the nearest difference a median 104 bp from the junction. Below the read error rate:
+  long reads in the influent do not resolve this microdiversity. Tied reads' median length is
+  821 bp against a sample mean of 2,782 bp: ties come from the short tail. Only 53 of 7,270 tied
+  reads (0.7%) have no tie partner inside the ±75 class.
+- **Truth from the assembly.** Contig names carry their sample, and a junction on an `AAI9_`
+  contig was assembled from AAI9's reads, so it is present in AAI9. 962 of the sampled
+  breakpoints are such loci. Self loci opened to an absent call, errors whatever their label:
+  ±250 5 (1 risk, 4 gained), ±1000 16 (10, 6), ±4000 27 (20, 7). So `risk` undercounts the true
+  cost, and some `gained` are present junctions. All 7 such "gained" loci have exactly one
+  confident read (own = span = carried = 1): the 2-read threshold, not reads lost elsewhere.
+- **Power.** detect_state calls absent only when n < 2 and P(N < 2 | λ) ≤ 0.05 (λ ≥ 4.7,
+  λ = flank_depth × (L − 2·overhang)/L). Applied per breakpoint: `callable` is 0 at every W among
+  the non-self breakpoints, **including ±75** (3,275 open, none callable), and `gained_called`
+  is 0 at every W. The single callable one is self locus `BP1498584` from ±1000 up (flank depth
+  7.7, 4 tied reads, 1 confident): a false absence. Ties suppress flank depth too (MAPQ ≥ 1), so
+  where junction reads tie λ usually collapses and the call is undetermined
+  (`BP2435704`: 136 carried reads, flank depth 1.2); the danger is a flank that resolves around
+  a junction that does not. Per breakpoint, not per segment (the call sums n and λ over a
+  segment's breakpoints); 0 of 4,718 bounds the rate below ~0.06% (95%).
+- **Reading.** Keep ±75 for Aalborg West (±250 is equal after power and would cost two 16 h
+  recounts). ±1000 is strictly worse here; the `long: 1000` default from `b6728cf` and its
+  config comment ("placed uniquely ... wherever copies differ within ±1 kb") are contradicted
+  by these numbers. Decision on the default is the user's, pending. The per-read tie rule (block
+  absent only where ≥ min_reads reads carry the locus) made no error on truth either, but gains
+  nothing after power here: shelved for this run, may matter for a deeper influent. The
+  semi-synthetic simulation (real catalogue contigs of sampled classes, mutated
+  off-catalogue strains at ~0.4%, ONT reads at AAI9's length distribution, calibrated by
+  re-running the tie audit on it) is the truth for the absent side if it is ever needed.
+- ~~The per-read rule gets every gained call with no risk~~: circular, and after power there is
+  nothing to get. ~~The per-read rule is worse than ±250 on truth~~ (said before the power
+  check): neither makes an actual error.
+- **Open, larger:** the influent could not call absence at any sampled shared junction even at
+  ±75. Whether it can at unique junctions decides whether Aalborg West can yield in situ
+  events at all (per-status count of callable breakpoints over the whole of
+  `AAI9.breakpoint_counts.tsv`).
+
 
 ## Working on the code
 
