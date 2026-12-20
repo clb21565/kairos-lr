@@ -109,3 +109,93 @@ def test_sides_and_empty_selection(tmp_path):
     assert set(run(d, tmp_path / "r", "--sides", "recipient")) == {"EV1.recipient"}
     with pytest.raises(SystemExit):
         run(d, tmp_path / "x", "--direction", "directed", "--tier", "B")
+
+
+# ---------------------------------------------------------------- dotplots
+
+def revcomp(s):
+    return s[::-1].translate(str.maketrans("ACGT", "TGCA"))
+
+
+def dot_run(tmp_path, rec_seq, don_seq, seg=(6000, 9000), **kw):
+    """A run whose two contigs are given explicitly, then --dotplot over it."""
+    d = tmp_path
+    det = d / "results" / "detect"
+    feat = det / "cat.features"
+    feat.mkdir(parents=True)
+    fa = det / "cat.fa"
+    fa.write_text(f">cR\n{rec_seq}\n>cD\n{don_seq}\n")
+    pysam.faidx(str(fa))
+    (feat / "breakpoints.tsv").write_text(
+        "bp_id\tcontig\tpos\tside\twindow_start\twindow_end\tflank_bp\n"
+        f"BP1\tcR\t{seg[0]}\tL\t1\t2\t1000\nBP2\tcR\t{seg[1]}\tR\t1\t2\t1000\n")
+    (feat / "empty_sites.tsv").write_text(
+        "es_id\tcontig\tshared_start\tshared_end\tleft_start\tright_end\tjunction_pos\n")
+    call = d / "results" / "call"
+    call.mkdir(parents=True)
+    (call / "insitu_events.tsv").write_text(
+        "group\ttimepoint\tevent_id\tdirection\ttier\trecipient_segment\tdonor_segment\n"
+        "G\t1\tEV1\tdirected\tA\tSG1\tSG2\n")
+    (call / "segments.tsv").write_text(
+        "segment_id\tcontig\tbp_left\tbp_right\tempty_site\tshared_start\tshared_end\n"
+        f"SG1\tcR\tBP1\tBP2\t\t{seg[0]}\t{seg[1]}\nSG2\tcD\t\t\t\t{seg[0]}\t{seg[1]}\n")
+    out = d / "out"
+    er.main(["--call-dir", str(call), "--features", str(feat), "--out", str(out),
+             "--flank", "5000", "--dotplot", *[str(x) for kv in kw.items() for x in kv]])
+    paf = [l.split("\t") for l in (out / "pairs.paf").read_text().splitlines() if l]
+    return out, paf, (out / "dotplots.html").read_text()
+
+
+def seqs_for(elem_len=3000, flank=6000, seed=3):
+    rnd = random.Random(seed)
+    r = lambda n: "".join(rnd.choice("ACGT") for _ in range(n))
+    return r, r(elem_len)
+
+
+def test_element_aligns_only_inside_the_segment(tmp_path):
+    r, elem = seqs_for()
+    rec = r(6000) + elem + r(6000)
+    don = r(6000) + elem + r(6000)          # different flanks, same element
+    out, paf, page = dot_run(tmp_path, rec, don)
+    assert len(paf) == 1 and paf[0][4] == "+"
+    assert "0%</b> of it outside" in page and "warn" not in page.split("<main")[1]
+
+
+def test_shared_genome_shows_alignment_through_the_flanks(tmp_path):
+    r, elem = seqs_for()
+    whole = r(6000) + elem + r(6000)
+    out, paf, page = dot_run(tmp_path, whole, whole)    # the same contig twice
+    frac = int(page.split("aligned, <b>")[1].split("%")[0])
+    assert frac > 50, f"a genome pair should align mostly outside the segment, got {frac}%"
+    assert "warn" in page.split("<main")[1]
+
+
+def test_minus_strand_blocks_stay_in_forward_coordinates(tmp_path):
+    r, elem = seqs_for()
+    rec = r(6000) + elem + r(6000)
+    don = r(6000) + revcomp(elem) + r(6000)
+    out, paf, page = dot_run(tmp_path, rec, don)
+    assert len(paf) == 1 and paf[0][4] == "-"
+    q_st, q_en = int(paf[0][2]), int(paf[0][3])
+    assert 4900 <= q_st <= 5100 and 7900 <= q_en <= 8100    # the element, in donor-region coords
+    assert "0%</b> of it outside" in page
+
+
+def test_unrelated_regions_report_no_alignment(tmp_path):
+    r, elem = seqs_for()
+    out, paf, page = dot_run(tmp_path, r(15000), r(15000))
+    assert paf == []
+    assert "no alignment" in page
+
+
+def test_blocks_walk_the_cigar_both_ways():
+    class H:
+        def __init__(self, strand):
+            self.r_st, self.q_st, self.q_en, self.strand = 100, 200, 260, strand
+            self.blen = 60
+            self.cigar = [[20, 0], [5, 2], [10, 0], [5, 1], [25, 0]]   # M, D(target), M, I(query), M
+    plus = er.blocks(H(1))
+    assert plus == [(100, 200, 20), (125, 220, 10), (135, 235, 25)]
+    minus = er.blocks(H(-1))
+    # the query walks down from q_en, so each block's start is its lower forward coordinate
+    assert minus == [(100, 240, 20), (125, 230, 10), (135, 200, 25)]

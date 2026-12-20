@@ -18,6 +18,16 @@ cover on both sides to be evidence that this host carries no element. The empty 
 on the contig, so there is no one contig base to mark: the join is where the segment was cut out.
 With --gff the ORFs overlapping a region are carried across too.
 
+Dotplots (--dotplot). Aligns each event's donor region against its recipient region with mappy
+(minimap2's library, already a dependency) and draws one dotplot per event, with the shared
+segment shaded on both axes and the breakpoints ticked. It answers by eye the question the
+`excess_ratio` gate asks with a number: **does the match stop at the breakpoints?** A diagonal
+that ends where the segment ends is an element the two contigs share; one that runs on through
+the flanks means the two contigs are copies of the same genome, and the event is not HGT. The
+page reports, per pair, how much of the aligned sequence lies outside the segment. A pair that
+does not align at all is worth looking at too: the segment was called from ORF clusters, not
+from this alignment.
+
 Reads. This does not cut BAMs: `tools/slice_run.py make` already does, with the same +-5 kb pad,
 and keeps the alignments exactly as the full run made them. Use catalogue.bed with the full
 run's BAM, or a slice's.
@@ -34,6 +44,7 @@ Each record is named <event>.<role>, e.g. EV0000123.recipient.
 """
 
 import argparse
+import html
 import os
 import sys
 
@@ -71,6 +82,159 @@ def gff_rows(path, chunk=500_000):
             yield r.contig, int(r.start) - 1, int(r.end), name, r.strand
 
 
+# ---------------------------------------------------------------- pair alignment
+
+def blocks(h):
+    """Matched blocks of one mappy hit as (r_start, q_start, length), in forward coordinates of
+    both sequences. On the minus strand the query walks backwards from q_en, so a block's query
+    start is the lower of its two ends."""
+    r = h.r_st
+    q = h.q_st if h.strand > 0 else h.q_en
+    step = 1 if h.strand > 0 else -1
+    out = []
+    for ln, op in (h.cigar or [[h.blen, 0]]):
+        if op == 0:                       # match/mismatch: both advance
+            qa = q if step > 0 else q - ln
+            out.append((r, qa, ln))
+            r += ln
+            q += ln * step
+        elif op == 1:                     # insertion to the reference: query only
+            q += ln * step
+        elif op == 2:                     # deletion from the reference: target only
+            r += ln
+    return out
+
+
+def align_pair(target, query, preset):
+    """mappy hits of query against target, with their matched blocks. mappy is minimap2's own
+    library, so this is the aligner the pipeline already uses."""
+    try:
+        import mappy
+    except ImportError:
+        sys.exit("--dotplot needs mappy (pip install mappy), minimap2's python library")
+    al = mappy.Aligner(seq=target, preset=preset)
+    if not al:
+        return []
+    hits = []
+    for h in al.map(query, cs=False):
+        hits.append({"r_st": h.r_st, "r_en": h.r_en, "q_st": h.q_st, "q_en": h.q_en,
+                     "strand": h.strand, "mlen": h.mlen, "blen": h.blen, "mapq": h.mapq,
+                     "primary": bool(getattr(h, "is_primary", True)),
+                     "blocks": blocks(h)})
+    return hits
+
+
+def paf(rec, don, hits):
+    for h in hits:
+        yield "\t".join(str(x) for x in [
+            don["name"], len(don["seq"]), h["q_st"], h["q_en"], "+" if h["strand"] > 0 else "-",
+            rec["name"], len(rec["seq"]), h["r_st"], h["r_en"], h["mlen"], h["blen"], h["mapq"],
+            "tp:A:" + ("P" if h["primary"] else "S")])
+
+
+def outside(hits, lo, hi):
+    """(aligned bp on the recipient, how much of it falls outside the shared segment)."""
+    cov = []
+    for h in hits:
+        for r0, _, ln in h["blocks"]:
+            cov.append((r0, r0 + ln))
+    cov.sort()
+    tot = out = 0
+    end = -1
+    for s0, e0 in cov:
+        s0 = max(s0, end)
+        if e0 <= s0:
+            continue
+        tot += e0 - s0
+        out += max(0, min(e0, lo) - s0) + max(0, e0 - max(s0, hi))
+        end = e0
+    return tot, out
+
+
+def dotplot(rec, don, hits, size=320):
+    """One SVG: recipient along x, donor along y, the shared segment shaded on both."""
+    W = H = size
+    lx, ly = max(len(rec["seq"]), 1), max(len(don["seq"]), 1)
+    x = lambda p: round(W * min(max(p / lx, 0), 1), 2)
+    y = lambda p: round(H - H * min(max(p / ly, 0), 1), 2)
+    rs, re_ = rec["seg_start"] - rec["start"], rec["seg_end"] - rec["start"]
+    ds, de = don["seg_start"] - don["start"], don["seg_end"] - don["start"]
+    g = [f'<rect x="{x(rs)}" y="0" width="{max(x(re_) - x(rs), 1)}" height="{H}" fill="var(--acc)" opacity=".25"/>',
+         f'<rect x="0" y="{y(de)}" width="{W}" height="{max(y(ds) - y(de), 1)}" fill="var(--acc)" opacity=".25"/>']
+    for p in (rs, re_):
+        g.append(f'<line x1="{x(p)}" y1="0" x2="{x(p)}" y2="{H}" stroke="var(--ink)" stroke-width="1" opacity=".55"/>')
+    for p in (ds, de):
+        g.append(f'<line x1="0" y1="{y(p)}" x2="{W}" y2="{y(p)}" stroke="var(--ink)" stroke-width="1" opacity=".55"/>')
+    for h in hits:
+        col = "var(--ink)" if h["primary"] else "var(--mute)"
+        for r0, q0, ln in h["blocks"]:
+            x1, x2 = x(r0), x(r0 + ln)
+            y1, y2 = (y(q0), y(q0 + ln)) if h["strand"] > 0 else (y(q0 + ln), y(q0))
+            g.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{col}" stroke-width="1.6"/>')
+    return (f'<svg viewBox="-1 -1 {W + 2} {H + 2}" role="img" aria-label="dotplot of '
+            f'{html.escape(don["name"])} against {html.escape(rec["name"])}">'
+            f'<rect x="0" y="0" width="{W}" height="{H}" fill="none" stroke="var(--mute)"/>'
+            + "".join(g) + "</svg>")
+
+
+DOT_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title><style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#111,#ecece8);--mute:light-dark(#555,#a8a8a2);--plane:light-dark(#d8d8d4,#33332f);--acc:#ffe600;--bad:light-dark(#b23c17,#ff9e7a)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif}
+.band{padding:clamp(24px,4vw,44px) max(5vw,16px)}.band>*{max-width:1100px;margin-inline:auto}
+h1{font-size:clamp(26px,4vw,38px);margin:0 0 10px}p{max-width:70ch;margin:0 0 10px}
+.mute{color:var(--mute);font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:20px}
+.cell{background:var(--plane);padding:14px 16px}
+.cell h2{font-size:16px;margin:0 0 2px}svg{display:block;width:100%;height:auto}
+.n{font-size:13px;color:var(--mute);margin-top:6px}.n b{color:var(--ink)}
+.warn b{color:var(--bad)}
+</style></head><body>
+<header class="band"><div><h1>__TITLE__</h1>
+<p>Each plot puts the <b>recipient region along x</b> and the <b>donor region along y</b>, with the shared segment shaded on both axes and its breakpoints ruled. Diagonals are matched blocks; grey ones are secondary hits.</p>
+<p class="mute">A diagonal confined to the shaded square is an element the two contigs share. A diagonal that runs on past the rules into the flanks means the two contigs are copies of the same genome, and the pair is not evidence of transfer. "outside the segment" counts aligned recipient bases beyond the breakpoints.</p>
+</div></header>
+<main class="band"><div class="grid">__CELLS__</div></main></body></html>
+"""
+
+
+def write_dotplots(a, ev, regions, path):
+    by = {}
+    for r in regions:
+        for tag in r["events"]:
+            eid, role = tag.rsplit(".", 1)
+            by[(eid, role)] = r
+    cells, paf_lines, n_pairs, n_none = [], [], 0, 0
+    for eid in ev["event_id"]:
+        rec, don = by.get((eid, "recipient")), by.get((eid, "donor"))
+        if not rec or not don:
+            continue
+        n_pairs += 1
+        hits = align_pair(rec["seq"], don["seq"], a.preset)
+        paf_lines += list(paf(rec, don, hits))
+        tot, out = outside(hits, rec["seg_start"] - rec["start"], rec["seg_end"] - rec["start"])
+        seg = max(rec["seg_end"] - rec["seg_start"], 1)
+        if not hits:
+            n_none += 1
+            note = '<div class="n warn"><b>no alignment</b> between the two regions at preset ' + a.preset + '</div>'
+        else:
+            frac = 100 * out / tot if tot else 0
+            cls = "n warn" if frac > 20 else "n"
+            note = (f'<div class="{cls}"><b>{tot:,} bp</b> aligned, <b>{frac:.0f}%</b> of it outside '
+                    f'the segment ({seg:,} bp) \u00b7 {len(hits)} hit{"s" if len(hits) != 1 else ""}</div>')
+        cells.append(f'<div class="cell"><h2>{html.escape(eid)}</h2>'
+                     f'<div class="mute">x {html.escape(rec["contig"])} \u00b7 y {html.escape(don["contig"])}</div>'
+                     + dotplot(rec, don, hits) + note + "</div>")
+    with open(os.path.join(a.out, "pairs.paf"), "w") as f:
+        f.write("\n".join(paf_lines) + ("\n" if paf_lines else ""))
+    title = f"Recipient against donor, {n_pairs} events"
+    with open(path, "w") as f:
+        f.write(DOT_PAGE.replace("__TITLE__", html.escape(title)).replace("__CELLS__", "".join(cells)))
+    print(f"{path}: {n_pairs} dotplots, {n_none} pairs with no alignment at preset {a.preset}",
+          file=sys.stderr)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[1],
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -85,6 +249,11 @@ def main(argv=None):
     p.add_argument("--events", action="append", default=[], help="event IDs, comma separated (repeat)")
     p.add_argument("--max", type=int, default=0)
     p.add_argument("--out", default="regions", help="output directory")
+    p.add_argument("--dotplot", default="", nargs="?", const="dotplots.html",
+                   help="draw recipient against donor per event, into this file in --out "
+                        "(default dotplots.html); also writes pairs.paf")
+    p.add_argument("--preset", default="asm10",
+                   help="mappy preset for the pair alignment: asm5 (~0.1%% divergence), asm10, asm20")
     a = p.parse_args(argv)
 
     cat = a.catalogue or a.features.rstrip("/").replace(".features", "") + ".fa"
@@ -149,6 +318,7 @@ def main(argv=None):
     with open(fa_path, "w") as f:
         for r in regions:
             seq = fa.fetch(r["contig"], r["start"], r["end"])
+            r["seq"] = seq
             f.write(f">{r['name']} {r['contig']}:{r['start'] + 1}-{r['end']} "
                     f"segment={r['segment_id']} events={','.join(r['events'])}\n")
             for i in range(0, len(seq), 60):
@@ -199,6 +369,9 @@ def main(argv=None):
             f.write(f"{r['contig']}\t{r['start']}\t{r['end']}\t{r['name']}\n")
     tsv = pd.DataFrame(rows)
     tsv.to_csv(os.path.join(a.out, "regions.tsv"), sep="\t", index=False)
+
+    if a.dotplot:
+        write_dotplots(a, ev, regions, os.path.join(a.out, a.dotplot))
 
     bp_total = int(tsv["region_len"].sum()) if len(tsv) else 0
     clipped = int((tsv["flank_clipped"] != "").sum()) if len(tsv) else 0

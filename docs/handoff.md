@@ -661,6 +661,17 @@ drew it at position 0. Selection is `event_cards.py`'s, imported from it so ther
 definition. Checked on `.tests/sim`: extracted sequence byte-identical to `samtools faidx` on
 the same interval, local and catalogue coordinates offset by exactly the region start.
 
+`--dotplot` aligns each event's donor region against its recipient with mappy at `--preset`
+(asm10 by default) and draws one plot per event, recipient on x, donor on y, the segment shaded
+on both axes and the breakpoints ruled; it also writes `pairs.paf`. **This is the `excess_ratio`
+gate by eye:** a diagonal confined to the shaded square is a shared element, one running on
+through the flanks means the two contigs are copies of a genome and the pair is not transfer.
+Each plot reports the aligned bp and what share of it falls outside the segment, flagged over
+20%. Pairs that do not align at all are flagged too -- segments come from ORF clusters, not from
+this alignment. Tested on synthetic pairs: element 0% outside, same contig twice > 50%, reverse
+strand placed in forward coordinates, unrelated pair no alignment, and the CIGAR walk pinned
+both ways.
+
 **Not yet checked.** Whether the 51 directed tier A events survive reading individually; whether
 their recipients concentrate in a few contigs (5,239 recipient contigs over 18,396 events means
 they do not in general); and the `unrefined` 31,283, which `--unrefined keep` would let through.
