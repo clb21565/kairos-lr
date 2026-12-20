@@ -627,6 +627,26 @@ is the binding constraint, and taxonomy coverage, not redundancy, is what it is 
 `ambiguous_host` is small here (6,343, and `resolve` kept the rest), which is the long reads
 doing what they were meant to do: 16,746 of 18,396 events have neither end capped.
 
+**The 102 is a lower bound by construction, and the paper's claims have to match that**
+(user's reading, 2026-12-20, agreed). Three independent refusals stand between a real transfer
+and a tier A call, and each one was put there on purpose: `block_absent` refuses absence at any
+shared junction (only 355 of 3,721 absent calls are shared, so most of the shared half of the
+catalogue cannot produce an event at all); the Poisson depth test refuses absence wherever the
+influent's λ collapses, which is why 17,452 of the kept events are tier B on an `undetermined`
+prior; and the lineage filter removed 627,361 candidates for unresolved taxonomy alone, where
+four of five removals are a contig GTDB could not place -- a database gap, not a biological one.
+**A high false-negative rate is therefore expected, and the funnel is the honest picture of
+why.** What this licenses: existence and characterisation -- these transfers happened, this is
+what moved and into what, with the evidence per event. What it does not license: any rate claim
+(per lineage, per genome, per unit time), because its denominator is exactly what those three
+filters destroyed. Do not convert 102, or 18,396, into a frequency.
+
+Sizing the false negatives, if a reviewer asks for a number rather than the argument, needs no
+new run: `.tests/run_spikein.py` gives end-to-end recall on planted events (known truth), and
+the funnel above gives the loss at each stage on real data. The two bound it from both sides --
+recall where truth is known, and how much of the catalogue each filter removes before truth
+could matter. The spike-in recall is the number to quote; the funnel says which stage to blame.
+
 **Lineage spread of the kept events.** Discordant at phylum 7,015, class 3,474, order 2,669,
 species 2,192, genus 1,620, family 1,386, domain 40. The commonest recipient/donor phylum pairs
 are within-phylum (Pseudomonadota 5,298, Bacteroidota 4,331) -- the filter only requires
