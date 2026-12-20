@@ -564,6 +564,27 @@ are 108 GB against 48 GB, so ~36 h is what depth alone predicts. Tested in
 `tests/test_slice_run.py` and on the `.tests/sim` run (counts and states identical); **not yet
 run on Aalborg West**.
 
+**First slice run on Aalborg West (2026-12-20): verify passed, ~20x faster, not minutes.** Seeds:
+the AAI9 tie audit's breakpoints + 5,000 random unique (9,718), closed to 53,941 breakpoints,
+19,634 events, 17,615 event contigs, 2.83 Gbp of regions. Every count table with a full-run
+counterpart matched row for row on both samples (AAAS11's contig table had none yet). BAMs
+27.7 of 58 GB (AAI9) and 51.9 of 101 GB (AAAS11): whole event contigs hold the abundant
+contigs and so half the reads. `make` 1 h 45 m once, `count` 2 h 57 m for both samples (against
+16 h + ~48 h), `call` 33 s. To reach minutes: take contig coverage from the full run's
+`contig_counts.tsv` instead of cutting whole contigs (not written yet), and/or fewer seeds.
+
+**AAAS11's full count hit the 48 h `count_features` limit in its contig step (2026-12-20).**
+Breakpoint, junction-class and empty-site tables written (the empty sites alone 11 h), the
+contig table not; a time extension was refused. The three tables were copied to
+`rescue/AAAS11/` before the job died (Snakemake deletes a failed job's outputs; the BAM, an
+input, is safe), the driver stopped so `retries: 1` would not rerun 48 h for nothing.
+`tools/contig_counts.py` + `slurm/contig_counts.sbatch` compute only the contig table with
+count_features' own `contig_own`, in parallel (byte-identical to count_features on the toy run
+and `.tests/sim`), and put all four back. Then, before restarting the driver:
+`snakemake -s Snakefile -d . --configfile config/config.yaml benchmarks/wwtp_lr/config.yaml
+--cleanup-metadata results/assess/AAAS11/AAAS11.{breakpoint,empty_site,contig,junction_class}_counts.tsv`
+and a `-n` dry run that must not list `count_features` for AAAS11.
+
 
 ## Working on the code
 
