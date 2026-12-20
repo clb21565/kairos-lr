@@ -9,13 +9,16 @@ the tie audit then run on the slice as on the full run.
 
   make     choose breakpoints, close the set, cut the features, catalogue and BAMs
   count    count_features.py on each sample of the slice, with the run's config
-  call     detect_state.py on the slice's counts, with the run's config
+  call     detect_state.py and insitu.py on the slice's counts, with the run's config
   verify   compare the slice's counts with the full run's, row by row: the slice is only
            trusted if they agree
+  verify-calls  compare the slice's states and in situ events with the full run's, for the
+           slice's events (segments matched by contig and breakpoints: their IDs are renumbered)
 
 Choosing and closing the set. Seed breakpoints come from --bps (files with a bp_id column, such
-as a tie audit's AAI9.breakpoints.tsv, or one ID per line) and/or a random sample of unique and
-shared breakpoints (--random-unique, --random-shared). The set is closed so calls stay whole:
+as a tie audit's AAI9.breakpoints.tsv, or one ID per line), from --events (files with an
+event_id column, such as the full run's insitu_events.tsv: all their breakpoints) and/or a random
+sample of unique and shared breakpoints (--random-unique, --random-shared). The set is closed so calls stay whole:
 every event with a seed breakpoint is kept with all its breakpoints and empty sites (the call
 works per segment), and every locus of those breakpoints' junction classes is kept (class span is
 counted over all of a class's loci).
@@ -25,6 +28,12 @@ events, junction classes and loci, junctions.fa entries. BAMs: whole event conti
 coverage needs the whole contig) and +-pad bp around every other locus, all records overlapping
 them (samtools view -M -L, through pysam). Catalogue: the kept contigs, whole, if the full run's
 catalogue FASTA is found.
+
+Calls. Counts are per breakpoint, so a slice's counts are the full run's. Two state columns are
+not per segment: contig_window_prop / contig_window_pass (over every breakpoint on the contig) and
+a segment's shared_start / shared_end (over every event sharing it). The slice keeps only some of
+those, so verify-calls lists them apart; insitu reads them only with seen: window or the sequence
+gate, and verify-calls fails when the config uses either.
 
 What it cannot do. The alignment is fixed: aligner settings (-N, presets) need a remap, and a
 remap to the slice's catalogue would change the ties. Classes are complete at the full run's
@@ -64,14 +73,14 @@ ES_COLS = ["empty_site_1", "empty_site_2"]
 
 # ---------------------------------------------------------------- choosing the set
 
-def read_ids(path):
-    """bp_ids from a table with a bp_id column, or from a file with one ID per line."""
+def read_ids(path, col="bp_id"):
+    """IDs from a table with a `col` column, or from a file with one ID per line."""
     with open(path) as f:
         lines = [l.rstrip("\n").split("\t") for l in f if l.strip()]
     if not lines:
         return set()
-    if "bp_id" in lines[0]:
-        i = lines[0].index("bp_id")
+    if col in lines[0]:
+        i = lines[0].index(col)
         return {r[i] for r in lines[1:] if len(r) > i and r[i]}
     return {r[0] for r in lines}
 
@@ -149,6 +158,14 @@ def cmd_make(a):
     seeds = set()
     for p in a.bps:
         seeds |= read_ids(p)
+    seed_events = set()
+    for p in a.events:
+        seed_events |= read_ids(p, "event_id")
+    if seed_events:
+        hit = events[events["event_id"].isin(seed_events)]
+        if len(hit) < len(seed_events):
+            print(f"{len(seed_events) - len(hit)} seed events are not in events.tsv; dropped", file=sys.stderr)
+        seeds |= set(hit[BP_COLS].stack()) - {""}
     unknown = seeds - set(classes["bp_id"])
     if unknown:
         print(f"{len(unknown)} seed breakpoints are not in junction_classes.tsv; dropped", file=sys.stderr)
@@ -226,7 +243,7 @@ def cmd_make(a):
         "run_dir": run, "catalogue_name": a.catalogue_name,
         "samples": list(sheet["sample"]), "bams_sliced": list(present),
         "mean_read_len_full": {s: full_mean_read_len(run, s) for s in sheet["sample"]},
-        "seeds": len(seeds), "breakpoints": len(bps), "events": len(ev), "empty_sites": len(es),
+        "seed_events": len(seed_events), "seeds": len(seeds), "breakpoints": len(bps), "events": len(ev), "empty_sites": len(es),
         "classes": len(cls), "loci": len(lo), "event_contigs": len(ev_contigs),
         "contigs_in_catalogue": n_cat, "regions": len(regions),
         "region_bp": int(sum(e - s for _, s, e in regions)), "pad": a.pad,
@@ -334,6 +351,39 @@ def cmd_call(a):
     if cfg["assess"].get("junction_classes", True):
         cmd += ["--junction-classes", os.path.join(feat, "junction_classes.tsv")]
     subprocess.run(cmd, check=True)
+    if not a.no_insitu:
+        subprocess.run(insitu_cmd(a.python, m, cfg, a.slice, feat, out), check=True)
+
+
+def insitu_cmd(python, m, cfg, sl, feat, out):
+    """insitu.py as workflow/rules/call.smk runs it. Taxonomy is the full run's (contig lineages do
+    not depend on the slice); the catalogue, for the sequence gate, is the slice's (whole contigs)."""
+    C = cfg["call"]
+    cmd = [python, os.path.join(REPO, "scripts", "insitu.py"),
+           "--states", os.path.join(out, "states.tsv"), "--segments", os.path.join(out, "segments.tsv"),
+           "--event-segments", os.path.join(out, "event_segments.tsv"),
+           "--order-by", C.get("order_by", "timepoint"),
+           "--observed", ",".join(C.get("observed_compartments") or []),
+           "--prior", ",".join(C.get("prior_compartments") or []),
+           "--lineage-filter", C["lineage_filter"], "--unrefined", C.get("unrefined", "exclude"),
+           "--seen", C.get("seen", "present"),
+           "--out", os.path.join(out, "insitu_events.tsv"), "--excluded", os.path.join(out, "insitu_excluded.tsv")]
+    if C.get("compartment_order"):
+        cmd += ["--compartment-order", ",".join(C["compartment_order"])]
+    if C.get("use_taxonomy"):
+        tax = os.path.join(m["run_dir"], "results", "detect", f"{m['catalogue_name']}.assignRes2.tsv")
+        if not os.path.exists(tax):
+            sys.exit(f"call.use_taxonomy is set but {tax} is not there")
+        cmd += ["--contig-taxonomy", tax]
+    if C.get("sequence_gate") or C["lineage_filter"] == "sequence":
+        cmd += ["--catalogue", os.path.join(sl, "results", "detect", f"{m['catalogue_name']}.fa"),
+                "--max-excess", str(C.get("max_excess", 2.0)), "--overlap-k", str(C.get("overlap_k", 31))]
+    if cfg["assess"].get("junction_classes", True):
+        cmd += ["--junction-classes", os.path.join(feat, "junction_classes.tsv"),
+                "--junction-loci", os.path.join(feat, "junction_loci.tsv"),
+                "--ambiguous-host", C.get("ambiguous_host", "resolve"),
+                "--host-min-rank", C.get("host_min_rank", "p")]
+    return cmd
 
 
 # ---------------------------------------------------------------- verify
@@ -388,6 +438,102 @@ def cmd_verify(a):
         sys.exit(1)
 
 
+# state columns that are not per segment (see the module docstring), and the segment columns that
+# depend on which events share a segment
+STATE_CONTEXT = ["contig_window_prop", "contig_window_pass"]
+SEG_KEY = ["contig", "bp_left", "bp_right", "empty_site"]
+
+
+def seg_keys(path):
+    """segment_id -> 'contig|bp_left|bp_right|empty_site', the identity that survives renumbering."""
+    seg = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
+    return dict(zip(seg["segment_id"], seg[SEG_KEY].agg("|".join, axis=1)))
+
+
+def read_rows(path, col, want, chunk=1_000_000):
+    """Rows of a (possibly huge) TSV whose `col` is in `want`, all as text."""
+    parts = [c[c[col].isin(want)] for c in
+             pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False, chunksize=chunk)]
+    return pd.concat(parts, ignore_index=True) if parts else pd.read_csv(path, sep="\t", dtype=str, nrows=0)
+
+
+def rekey(df, cols, keys):
+    df = df.copy()
+    for c in cols:
+        if c in df.columns:
+            df[c] = df[c].map(lambda x: keys.get(x, x))
+    return df
+
+
+def row_diff(full, sl, drop=()):
+    """Rows as text multisets: (n full, n slice, only in full, only in slice), ignoring `drop`."""
+    cols = [c for c in sl.columns if c in full.columns and c not in drop]
+    f = full[cols].astype(str).apply(tuple, axis=1).value_counts()
+    s = sl[cols].astype(str).apply(tuple, axis=1).value_counts()
+    only_f = (f - s.reindex(f.index, fill_value=0)).clip(lower=0)
+    only_s = (s - f.reindex(s.index, fill_value=0)).clip(lower=0)
+    return len(full), len(sl), only_f[only_f > 0], only_s[only_s > 0], cols
+
+
+def cmd_verify_calls(a):
+    m = manifest(a.slice)
+    run = a.run_dir or m["run_dir"]
+    fd, sd = os.path.join(run, "results", "call"), os.path.join(a.slice, "results", "call")
+    if a.configfile:
+        C = load_config(a.configfile)["call"]
+        if C.get("seen", "present") == "window" or C.get("sequence_gate") or C.get("lineage_filter") == "sequence":
+            sys.exit("seen: window or the sequence gate read columns a slice cannot reproduce "
+                     "(contig_window_pass, shared_start/end): its calls cannot be verified")
+    else:
+        print("no --configfile: not checking that the config leaves out seen: window and the sequence gate")
+    ok = True
+
+    skeys, fkeys = seg_keys(os.path.join(sd, "segments.tsv")), seg_keys(os.path.join(fd, "segments.tsv"))
+    missing = set(skeys.values()) - set(fkeys.values())
+    print(f"segments: {len(skeys)} in the slice, {len(missing)} not in the full run")
+    ok &= not missing
+    want_f = {i for i, k in fkeys.items() if k in set(skeys.values())}
+
+    # states: matched by observation + segment
+    sl = rekey(pd.read_csv(os.path.join(sd, "states.tsv"), sep="\t", dtype=str, keep_default_na=False),
+               ["segment_id"], skeys)
+    full = rekey(read_rows(os.path.join(fd, "states.tsv"), "segment_id", want_f), ["segment_id"], fkeys)
+    core = row_diff(full, sl, STATE_CONTEXT)
+    ok &= report("states", core, a.show)
+    ctx = [c for c in STATE_CONTEXT if c in sl.columns]
+    if ctx:
+        n_ctx = int(row_diff(full, sl)[2].sum() - core[2].sum())
+        print(f"states, {', '.join(ctx)} (over the whole contig, not read by these calls): "
+              f"{n_ctx} rows differ there only, expected")
+
+    events = set(pd.read_csv(os.path.join(sd, "event_segments.tsv"), sep="\t", dtype=str)["event_id"])
+    for name, segcols in (("event_segments", ["segment_1", "segment_2"]),
+                          ("insitu_events", ["recipient_segment", "donor_segment"]),
+                          ("insitu_excluded", ["recipient_segment", "donor_segment"])):
+        ps, pf = os.path.join(sd, f"{name}.tsv"), os.path.join(fd, f"{name}.tsv")
+        if not (os.path.exists(ps) and os.path.exists(pf)):
+            print(f"{name}: {'slice' if not os.path.exists(ps) else 'full run'} file missing, not verified")
+            ok &= name == "insitu_excluded" or not os.path.exists(pf)
+            continue
+        s = rekey(pd.read_csv(ps, sep="\t", dtype=str, keep_default_na=False), segcols, skeys)
+        f = rekey(read_rows(pf, "event_id", events), segcols, fkeys)
+        ok &= report(name, row_diff(f, s), a.show)
+    if not ok:
+        sys.exit(1)
+
+
+def report(name, res, show):
+    nf, ns, only_f, only_s, cols = res
+    same = not len(only_f) and not len(only_s)
+    print(f"{name}: {ns} rows in the slice, {nf} in the full run for its events; "
+          f"{int(only_f.sum())} only in the full run, {int(only_s.sum())} only in the slice: "
+          f"{'identical' if same else 'DIFFERS'}")
+    for lab, d in (("full", only_f), ("slice", only_s)):
+        for row in list(d.index)[:show]:
+            print(f"  {lab}: " + "  ".join(f"{c}={v}" for c, v in zip(cols, row) if v != ""))
+    return same
+
+
 # ---------------------------------------------------------------- main
 
 def main(argv=None):
@@ -402,6 +548,8 @@ def main(argv=None):
     m.add_argument("--samples", required=True, help="the run's sample sheet")
     m.add_argument("--sample", action="append", help="only these samples (repeat)")
     m.add_argument("--bps", action="append", default=[], help="seed breakpoints: bp_id table or ID list (repeat)")
+    m.add_argument("--events", action="append", default=[],
+                   help="seed events: event_id table (e.g. results/call/insitu_events.tsv) or ID list (repeat)")
     m.add_argument("--random-unique", type=int, default=0)
     m.add_argument("--random-shared", type=int, default=0)
     m.add_argument("--seed", type=int, default=1)
@@ -418,10 +566,11 @@ def main(argv=None):
     c.add_argument("--python", default=sys.executable, help="interpreter for count_features.py (needs pysam, mappy)")
     c.set_defaults(func=cmd_count)
 
-    k = sub.add_parser("call", help="detect_state.py on the slice")
+    k = sub.add_parser("call", help="detect_state.py and insitu.py on the slice")
     k.add_argument("--slice", required=True)
     k.add_argument("--configfile", action="append", default=[])
-    k.add_argument("--python", default=sys.executable, help="interpreter for detect_state.py")
+    k.add_argument("--python", default=sys.executable, help="interpreter for detect_state.py / insitu.py")
+    k.add_argument("--no-insitu", action="store_true", help="states only")
     k.set_defaults(func=cmd_call)
 
     v = sub.add_parser("verify", help="slice counts against the full run's")
@@ -432,9 +581,17 @@ def main(argv=None):
     v.add_argument("--show", type=int, default=10)
     v.set_defaults(func=cmd_verify)
 
+    w = sub.add_parser("verify-calls", help="slice states and in situ events against the full run's")
+    w.add_argument("--slice", required=True)
+    w.add_argument("--run-dir", default="")
+    w.add_argument("--configfile", action="append", default=[],
+                   help="the run's config overlays, to check the calls read no slice-dependent column")
+    w.add_argument("--show", type=int, default=10)
+    w.set_defaults(func=cmd_verify_calls)
+
     a = p.parse_args(argv)
-    if a.cmd == "make" and not (a.bps or a.random_unique or a.random_shared):
-        p.error("make needs --bps and/or --random-unique / --random-shared")
+    if a.cmd == "make" and not (a.bps or a.events or a.random_unique or a.random_shared):
+        p.error("make needs --bps, --events and/or --random-unique / --random-shared")
     a.func(a)
 
 

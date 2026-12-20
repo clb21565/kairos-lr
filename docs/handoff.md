@@ -585,6 +585,18 @@ and `.tests/sim`), and put all four back. Then, before restarting the driver:
 --cleanup-metadata results/assess/AAAS11/AAAS11.{breakpoint,empty_site,contig,junction_class}_counts.tsv`
 and a `-n` dry run that must not list `count_features` for AAAS11.
 
+**The full Aalborg West run finished (2026-12-20) and made in situ calls**, so a slice can now be
+checked at the level that matters: `slice_run.py call` runs `insitu.py` after `detect_state.py`
+(as `call.smk` does, taxonomy from the full run), and `verify-calls` compares the slice's states,
+event segments and in situ events/exclusions with the full run's for the slice's events.
+Segments are matched by contig + breakpoints + empty site, because `detect_state` renumbers them.
+Two state columns depend on more than the segment and are listed apart: `contig_window_prop/_pass`
+(every breakpoint on the contig) and a segment's `shared_start/end` (every event sharing it).
+`insitu` reads them only with `seen: window` or the sequence gate, which Aalborg West does not
+use; `verify-calls` refuses a config that does. `make --events results/call/insitu_events.tsv`
+seeds a slice with the full run's calls. On `.tests/sim` (seeded by its one in situ event):
+counts, states, event segments and the event identical.
+
 
 ## Working on the code
 

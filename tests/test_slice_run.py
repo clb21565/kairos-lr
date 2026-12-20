@@ -145,3 +145,58 @@ def write_ids(d, ids):
     p = d / "seeds.txt"
     p.write_text("\n".join(ids) + "\n")
     return p
+
+
+def test_events_seed_their_breakpoints(run, tmp_path_factory):
+    out = tmp_path_factory.mktemp("slice_ev")
+    ev = out / "insitu_events.tsv"
+    ev.write_text("group\ttimepoint\tevent_id\nG\t2\tEV1\n")
+    sr.main(["make", "--run-dir", str(run), "--catalogue-name", "cat", "--samples", str(run / "samples.tsv"),
+             "--events", str(ev), "--pad", "500", "--out", str(out)])
+    m = json.load(open(out / "slice.json"))
+    assert m["seed_events"] == 1 and m["events"] == 1 and m["breakpoints"] == 2
+
+
+def write_calls(d, seg_ids, state_b="absent", window=("1.0", "0.5")):
+    """A full run's or a slice's call tables: two segments under the given IDs."""
+    d.mkdir(parents=True, exist_ok=True)
+    s1, s2 = seg_ids
+    (d / "segments.tsv").write_text(
+        "segment_id\tcontig\tbp_left\tbp_right\tempty_site\tshared_start\tshared_end\tevents\n"
+        f"{s1}\tQ\tBP1\t\t\t1\t100\tEV1\n{s2}\tD\tBP2\t\tES1\t1\t100\tEV1\n")
+    (d / "states.tsv").write_text(
+        "group\ttimepoint\tcompartment\tsamples\tsegment_id\tstate\tn\tcontig_window_prop\tcontig_window_pass\n"
+        f"G\t1\tX\tS1\t{s1}\tpresent\t9\t{window[0]}\tTrue\n"
+        f"G\t1\tX\tS1\t{s2}\t{state_b}\t0\t{window[1]}\tFalse\n")
+    (d / "event_segments.tsv").write_text(f"event_id\tsegment_1\tsegment_2\trefined\nEV1\t{s1}\t{s2}\tTrue\n")
+    (d / "insitu_events.tsv").write_text(
+        f"group\ttimepoint\tevent_id\trecipient_segment\tdonor_segment\nG\t2\tEV1\t{s2}\t{s1}\n")
+    (d / "insitu_excluded.tsv").write_text("group\ttimepoint\tevent_id\trecipient_segment\tdonor_segment\n")
+
+
+def test_verify_calls_matches_renumbered_segments(tmp_path, capsys):
+    full, sl = tmp_path / "full", tmp_path / "slice"
+    write_calls(full / "results" / "call", ("SG0000007", "SG0000003"))
+    # the slice numbers its segments afresh, and its contig_window_prop sees fewer breakpoints
+    write_calls(sl / "results" / "call", ("SG0000001", "SG0000002"), window=("1.0", "1.0"))
+    (sl / "slice.json").write_text(json.dumps({"run_dir": str(full)}))
+    sr.main(["verify-calls", "--slice", str(sl)])
+    got = capsys.readouterr().out
+    assert "DIFFERS" not in got and "insitu_events: 1 rows in the slice" in got
+    assert "1 rows differ there only, expected" in got
+
+    write_calls(sl / "results" / "call", ("SG0000001", "SG0000002"), state_b="undetermined")
+    with pytest.raises(SystemExit):
+        sr.main(["verify-calls", "--slice", str(sl)])
+    assert "states:" in capsys.readouterr().out
+
+
+def test_verify_calls_refuses_slice_dependent_config(tmp_path):
+    full, sl = tmp_path / "full", tmp_path / "slice"
+    write_calls(full / "results" / "call", ("SG1", "SG2"))
+    write_calls(sl / "results" / "call", ("SG1", "SG2"))
+    (sl / "slice.json").write_text(json.dumps({"run_dir": str(full)}))
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("call:\n  seen: window\n")
+    with pytest.raises(SystemExit, match="cannot be verified"):
+        sr.main(["verify-calls", "--slice", str(sl), "--configfile", str(cfg)])
