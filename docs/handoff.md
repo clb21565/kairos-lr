@@ -634,6 +634,21 @@ discordance at *some* rank. 322 distinct phylum pairs. Host placement reached ge
 and species for 3,479; 957 distinct host taxa, led by Gammaproteobacteria (1,490),
 Pseudomonadota (1,365), Bacteroidia (1,087), Agitococcus (974).
 
+**Reading them one at a time (`tools/event_cards.py`, 2026-12-20).** One card per event: the
+shared segment drawn on both contigs, every sample's state beside it (junction reads against the
+lambda the flank predicted, p_miss, empty-site reads, contig depth and breadth, tied window
+reads), the lineage pair and host taxon, and a checklist of what supports and what weakens the
+call -- never a verdict. Cards are ordered by fewest weaknesses. It writes one self-contained
+HTML file (`--out`) and optionally the same data as JSON (`--json`). The prior observation's
+numbers come from the event row's `prev_lam` / `prev_p_miss` / `prev_empty_reads` (added
+2026-12-15, `77dccbf`; it falls back to the prior states rows without them), **not** from rows
+picked out of `states.tsv` by compartment, which is the wrong observation whenever the design
+orders by timepoint -- the first version did that and flagged every planted spike-in event as
+weak. On `.tests/spikein` 5 of 6 planted events now come back with no weakness, and the sixth
+(`prev_state undetermined`) is flagged `thin host`. The flags are `shared junction`, `no
+empty-site reads`, `shallow discordance` (species or genus only), `capped end`, `unrefined`,
+`thin host` (prior contig depth < 5) and `ties dominate` (> half the prior window reads MAPQ 0).
+
 **Not yet checked.** Whether the 51 directed tier A events survive reading individually; whether
 their recipients concentrate in a few contigs (5,239 recipient contigs over 18,396 events means
 they do not in general); and the `unrefined` 31,283, which `--unrefined keep` would let through.
