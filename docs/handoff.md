@@ -672,6 +672,22 @@ this alignment. Tested on synthetic pairs: element 0% outside, same contig twice
 strand placed in forward coordinates, unrelated pair no alignment, and the CIGAR walk pinned
 both ways.
 
+**The genes over those regions (`tools/region_genes.py`, 2026-12-20).** Annotate `regions.fa`
+with PROKKA and this draws one gene map per event: recipient above, donor below, **aligned at
+the start of the shared segment and drawn to one scale**, the segment shaded, its breakpoints
+ruled, CDS as arrows above the line forward and below it reverse, and the `pairs.paf` blocks as
+grey ribbons between the two tracks. Where the dotplot says whether the match stops at the
+breakpoints, this says what the matching part *is* and what host context sits in the flanks.
+Colour is read off PROKKA's product words (mobility/MGE, resistance, hypothetical, other) by two
+plain regexes, and the product is printed beside the gene so a wrong call is visible. It also
+writes `genes.tsv`: one row per CDS with its coordinates in both systems and its `place`
+(`segment`, `crossing`, `flank_left`, `flank_right`). The annotation must be of `regions.fa`,
+not of the catalogue -- a GFF whose sequences are all catalogue contigs is refused rather than
+drawn in the wrong coordinates. Run:
+
+    prokka --outdir regions/PROKKA --prefix regions --kingdom Bacteria --cpus 8 regions/regions.fa
+    python tools/region_genes.py --regions regions/ --prokka regions/PROKKA --out regions/genes.html
+
 **Not yet checked.** Whether the 51 directed tier A events survive reading individually; whether
 their recipients concentrate in a few contigs (5,239 recipient contigs over 18,396 events means
 they do not in general); and the `unrefined` 31,283, which `--unrefined keep` would let through.
