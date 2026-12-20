@@ -649,6 +649,18 @@ weak. On `.tests/spikein` 5 of 6 planted events now come back with no weakness, 
 empty-site reads`, `shallow discordance` (species or genus only), `capped end`, `unrefined`,
 `thin host` (prior contig depth < 5) and `ties dominate` (> half the prior window reads MAPQ 0).
 
+**The sequence to look at (`tools/event_regions.py`, 2026-12-20).** Cuts each chosen event's
+recipient and donor segment out of the catalogue with +-5 kb (`--flank`) and writes
+`regions.fa` plus the features twice: `local.bed` in each record's own coordinates, for the
+extracted FASTA, and `catalogue.bed` in contig coordinates, to use beside the full run's BAM
+(it cuts no BAMs; `slice_run.py make` already does, with the same pad). Marked: the segment,
+each breakpoint with its class status, the empty site's two flank blocks and, with `--gff`, the
+ORFs. The empty site's `junction_pos` indexes the empty-site sequence (left flank joined to
+right flank), **not the contig**, so there is no single contig base to mark -- the first version
+drew it at position 0. Selection is `event_cards.py`'s, imported from it so there is one
+definition. Checked on `.tests/sim`: extracted sequence byte-identical to `samtools faidx` on
+the same interval, local and catalogue coordinates offset by exactly the region start.
+
 **Not yet checked.** Whether the 51 directed tier A events survive reading individually; whether
 their recipients concentrate in a few contigs (5,239 recipient contigs over 18,396 events means
 they do not in general); and the `unrefined` 31,283, which `--unrefined keep` would let through.
