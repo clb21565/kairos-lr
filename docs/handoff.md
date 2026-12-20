@@ -585,7 +585,8 @@ and `.tests/sim`), and put all four back. Then, before restarting the driver:
 --cleanup-metadata results/assess/AAAS11/AAAS11.{breakpoint,empty_site,contig,junction_class}_counts.tsv`
 and a `-n` dry run that must not list `count_features` for AAAS11.
 
-**The full Aalborg West run finished (2026-12-20) and made in situ calls**, so a slice can now be
+**The full Aalborg West run finished (2026-12-20) and made in situ calls** (its call directory is
+`results/call_aalborg_w`, NOT `results/call`, which holds the SBR result), so a slice can now be
 checked at the level that matters: `slice_run.py call` runs `insitu.py` after `detect_state.py`
 (as `call.smk` does, taxonomy from the full run), and `verify-calls` compares the slice's states,
 event segments and in situ events/exclusions with the full run's for the slice's events.
@@ -597,6 +598,45 @@ use; `verify-calls` refuses a config that does. `make --events results/call/insi
 seeds a slice with the full run's calls. On `.tests/sim` (seeded by its one in situ event):
 counts, states, event segments and the event identical.
 
+
+## Aalborg West, the first in situ calls (2026-12-20)
+
+From `tools/insitu_summary.py --call-dir results/call_aalborg_w --states --junction-classes ...`.
+
+**The open question is answered: AAI9 can call absence at unique junctions.** 3,366 unique
+segments are `absent` in the influent against 355 shared ones -- 90% of its absent calls are at
+unique junctions, though 355 is not zero, so shared junctions are not absolutely blocked. The
+rate is what the power work predicted: 3,366 of ~568k unique influent segment-observations
+(0.6%) and 355 of ~1.46 M shared ones (0.02%). Absence is callable, and it is rare and
+concentrated where the tie audit said it would be. Aalborg West can therefore yield in situ
+events, which `benchmarks/wwtp_lr` now has.
+
+**The headline count is 18,396 events, and that is not the result.** The evidence set is the
+**102 tier A** events, where the recipient was confidently `absent` in the influent; tier A and
+`prev_state absent` are the same 102 rows, as `insitu.py`'s tier rule implies. The other 18,294
+are tier B resting on an `undetermined` prior (17,452) or a `partial` one (842), and in this
+design `undetermined` is overwhelmingly a power limit in the influent, not a negative. **Never
+report the two added together.** Of the 102: 51 directed and 51 unresolved (`order_by:
+compartment` with one timepoint gives no later observation, so `persistence` is NA for every
+row); 89 at a unique recipient junction, 13 shared. The directed-and-unique intersection is the
+set worth reading one by one, and `insitu_summary.py` now prints it.
+
+**777,568 events were excluded, 81% of them for `lineage_unresolved`** (627,361), then
+`lineage_same` 112,581, `unrefined` 31,283, `ambiguous_host` 6,343. As on SBR the lineage filter
+is the binding constraint, and taxonomy coverage, not redundancy, is what it is binding on.
+`ambiguous_host` is small here (6,343, and `resolve` kept the rest), which is the long reads
+doing what they were meant to do: 16,746 of 18,396 events have neither end capped.
+
+**Lineage spread of the kept events.** Discordant at phylum 7,015, class 3,474, order 2,669,
+species 2,192, genus 1,620, family 1,386, domain 40. The commonest recipient/donor phylum pairs
+are within-phylum (Pseudomonadota 5,298, Bacteroidota 4,331) -- the filter only requires
+discordance at *some* rank. 322 distinct phylum pairs. Host placement reached genus for 4,484
+and species for 3,479; 957 distinct host taxa, led by Gammaproteobacteria (1,490),
+Pseudomonadota (1,365), Bacteroidia (1,087), Agitococcus (974).
+
+**Not yet checked.** Whether the 51 directed tier A events survive reading individually; whether
+their recipients concentrate in a few contigs (5,239 recipient contigs over 18,396 events means
+they do not in general); and the `unrefined` 31,283, which `--unrefined keep` would let through.
 
 ## Working on the code
 

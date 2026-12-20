@@ -57,9 +57,23 @@ def events_section(p, top):
         print()
         return
     table(ev, ["direction", "tier"])
+    # tier A is the evidence set: the recipient was confidently absent in a prior compartment.
+    # Tier B rests on an undetermined or partial prior, which is usually a power limit, not a
+    # negative, so the two should never be added together.
+    a = ev[ev["tier"] == "A"] if "tier" in ev.columns else ev.iloc[:0]
+    print(f"\n  tier A (recipient confidently absent before): {len(a)} of {len(ev)}")
+    if len(a):
+        table(a, ["direction", "prev_state"], title="tier A: direction x prev_state")
+        if "recipient_junction_contigs" in a.columns:
+            jc = pd.to_numeric(a["recipient_junction_contigs"], errors="coerce").fillna(0)
+            u = pd.DataFrame({"recipient_junction": ["unique" if n == 0 else "shared" for n in jc],
+                              "direction": a["direction"].values})
+            table(u, ["recipient_junction", "direction"], title="tier A: recipient junction x direction")
+        table(a, ["lineage_relation", "discordant_rank"], title="tier A: lineage")
+        table(a, ["recipient_host_rank"], title="tier A: host rank")
     table(ev, ["group", "timepoint"])
     table(ev, ["recipient_compartment", "donor_last_compartment"])
-    table(ev, ["prev_state"])
+    table(ev, ["prev_state", "tier"])
     table(ev, ["persistence"])
     table(ev, ["refined"])
     table(ev, ["recipient_capped", "donor_capped"])
