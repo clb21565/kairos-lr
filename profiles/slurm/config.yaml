@@ -16,6 +16,7 @@ default-resources:
 
 set-threads:
   cluster_orfs: 32
+  derep_catalogue: 32
   taxonomy_contigs: 64
   taxonomy_regions: 32
   diamond_annotate: 32
@@ -25,6 +26,22 @@ set-threads:
 set-resources:
   cluster_orfs:
     mem_mb: 128000
+  derep_catalogue:
+    mem_mb: 128000
+  # derep.tool: kmer picks a different rule, which fell through to default-resources (16 G)
+  # and was OOM-killed on the 22 GB Aalborg West catalogue. tools/kmer_derep.py holds the
+  # covered-hash set and the hash -> contig index in memory, so its cost is the number of
+  # sketch hashes, i.e. catalogue bp / derep.scale -- not the contig count. Raise derep.scale
+  # before raising this further: at scale 50 a 22 Gbp catalogue sketches to ~440 M hashes and
+  # no sane allocation holds the index, while scale 200 brings it to ~110 M and about 30 G.
+  # Single-threaded, so it gets no extra CPUs.
+  derep_catalogue_kmer:
+    mem_mb: 250000
+    runtime: 1440
+  # all-vs-all join of the ORF clusters in pandas. Simulated data: ~1.5 KB per ORF at 5% shared
+  # ORFs (0.88 GB for 600 k), more with more sharing, so 16 G is too small for ~10 M ORFs.
+  run_derep_detect:
+    mem_mb: 128000
   taxonomy_contigs:
     mem_mb: 650000     # GTDB mmseqs taxonomy; 350G was too small
     runtime: 4320
@@ -33,6 +50,16 @@ set-resources:
     runtime: 1440
   diamond_annotate:
     mem_mb: 64000
+  # detect_state works one observation at a time and insitu keeps only segments present
+  # somewhere, but a real catalogue still gives millions of segments (SBR stage 2: 1.6 M
+  # events OOM'd detect_state at the 16 G default)
+  detect_state:
+    mem_mb: 64000
+  insitu:
+    mem_mb: 128000
   # align / index_* memory scales with catalogue size inside the rules (assess.smk)
   align:
+    runtime: 2880
+  # deep samples (SBR deep: up to 2 x 23 GB gz, ~7x stage 2) make for long BAM scans
+  count_features:
     runtime: 2880

@@ -1,0 +1,39 @@
+# Layer on top of config.yaml + config_greedy.yaml (+ config_greedy_pr.yaml): judge an event's
+# two contigs by sequence where taxonomy cannot, instead of discarding them.
+#
+# Why. On the greedy catalogue the lineage filter's work has changed shape. lineage_same fell
+# from 867 of 945 exclusions to 16 of 51 -- those were one organism assembled twice, and greedy
+# dereplication removes them at source. What is left is lineage_unresolved, 31 of 51: events
+# dropped because a contig has no GTDB assignment, which is not evidence that the two contigs
+# are the same organism.
+#
+# call.lineage_filter: sequence asks that question of the sequence instead. For each event it
+# measures the shared canonical k-mers of its two contigs against the regions that pair was
+# actually called on, summed across the pair's events. Near 1 means they share their regions
+# and nothing else; above call.max_excess they share a genome and the event is excluded with
+# reason shares_genome.
+#
+# What it gave on results/call_deep_greedy, run by hand:
+#   discordant  1 event
+#   not_same   32 events  (keeps one pair that does share a genome, unchecked)
+#   sequence   31 events  (2 tier A, 23 directed B, 6 unresolved B)
+# The gate removed 5 genome-sharers: 4 of the 16 lineage_same and 1 of the 31 unresolved. So 30
+# of the 31 unresolved are genuine, and discordant was discarding every one of them.
+#
+#   EXTRA_CONFIG="benchmarks/sbr_deep/config.yaml benchmarks/sbr_deep/config_greedy.yaml \
+#     benchmarks/sbr_deep/config_greedy_pr.yaml benchmarks/sbr_deep/config_sequence.yaml" \
+#     sbatch slurm/kairos_driver.sbatch call
+#
+# Only call re-runs. Drop config_greedy_pr.yaml to keep block_absent counting, but then the run
+# is not comparable with results/call_deep_derep_pr.
+#
+# Not included here, deliberately: the 12 events whose contigs share a lineage but NOT a genome.
+# Those are different organisms of one lineage carrying one element -- candidate within-lineage
+# transfer, which the lineage filter removes by construction. To look at them, run insitu by
+# hand with --lineage-filter none --catalogue results/derep_remap/greedy_n0.2.fa, which gives 43
+# events and leans entirely on sequence. That is a question to ask on purpose, not a default.
+call_dir: results/call_deep_greedy_seq
+call:
+  lineage_filter: sequence
+  max_excess: 2.0
+  overlap_k: 31

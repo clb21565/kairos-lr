@@ -386,3 +386,48 @@ def test_capped_sides_reported_per_role(tmp_path):
     e = out.iloc[0]
     assert e["recipient_contig"] == "R" and e["recipient_capped"] == "R" and e["donor_capped"] == "LR"
 
+
+
+# ── --seen ──────────────────────────────────────────────────────────────────
+
+def run_seen(tmp_path, rows, seen, window=()):
+    """rows as states(); window: (timepoint, compartment, segment) whose contig passes the window rule."""
+    st = states(rows)
+    st["contig_window_pass"] = [(t, f, s) in window for t, f, s in
+                                zip(st["timepoint"].astype(int), st["compartment"], st["segment_id"])]
+    st.to_csv(tmp_path / "states.tsv", sep="\t", index=False)
+    SEGMENTS.to_csv(tmp_path / "segments.tsv", sep="\t", index=False)
+    EVENTS.to_csv(tmp_path / "ev.tsv", sep="\t", index=False)
+    ins.main(["--states", str(tmp_path / "states.tsv"), "--segments", str(tmp_path / "segments.tsv"),
+              "--event-segments", str(tmp_path / "ev.tsv"), "--lineage-filter", "none",
+              "--seen", seen, "--out", str(tmp_path / "out.tsv")])
+    return pd.read_csv(tmp_path / "out.tsv", sep="\t", dtype=str, keep_default_na=False)
+
+
+def test_seen_partial_makes_partial_donor_count(tmp_path):
+    rows = [(1, "X", "SD", "partial"), (1, "X", "SR", "absent", 12),
+            (2, "X", "SD", "present"), (2, "X", "SR", "present")]
+    strict = run_seen(tmp_path, rows, "present")
+    assert list(strict["direction"]) == ["unresolved"]
+    relaxed = run_seen(tmp_path, rows, "partial")
+    assert list(relaxed["direction"]) == ["directed"]
+    assert list(relaxed["tier"]) == ["A"]
+
+
+def test_seen_partial_blocks_recipient_seen_partial_before(tmp_path):
+    rows = [(1, "X", "SD", "present"), (1, "X", "SR", "partial"),
+            (2, "X", "SD", "present"), (2, "X", "SR", "present")]
+    assert len(run_seen(tmp_path, rows, "present")) == 1
+    assert len(run_seen(tmp_path, rows, "partial")) == 0
+
+
+def test_seen_window(tmp_path):
+    # strict: SR present at 2 but its contig fails the window rule -> not seen under window;
+    # donor only window-passing (state partial) at 1 -> donor first under window
+    rows = [(1, "X", "SD", "partial"), (1, "X", "SR", "absent", 12),
+            (2, "X", "SD", "present"), (2, "X", "SR", "present"),
+            (3, "X", "SD", "present"), (3, "X", "SR", "undetermined")]
+    out = run_seen(tmp_path, rows, "window", window={(1, "X", "SD"), (3, "X", "SR")})
+    assert list(out["timepoint"]) == ["3"]
+    assert list(out["direction"]) == ["directed"]
+    assert list(out["donor_last_timepoint"]) == ["1"]

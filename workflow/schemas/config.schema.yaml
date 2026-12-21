@@ -5,6 +5,7 @@ properties:
   catalogue:       {type: string, description: dereplicated contig catalogue (FASTA)}
   catalogue_name:  {type: string, pattern: "^[A-Za-z0-9_-]+$", default: catalogue}
   samples:         {type: [string, "null"], default: ""}
+  call_dir:        {type: [string, "null"], default: "results/call"}
   gtdb_db:         {type: [string, "null"], default: ""}
   ripdb:           {type: [string, "null"], default: ""}
   mobileog:        {type: [string, "null"], default: ""}
@@ -16,8 +17,23 @@ properties:
   min_cov:         {type: number, minimum: 0, maximum: 1, default: 0.8}
   cluster_method:  {type: string, enum: [easy-cluster, easy-linclust], default: easy-cluster}
   mmseqs_split_memory: {type: [string, "null"], default: ""}
+  derep:
+    type: object
+    properties:
+      enabled:    {type: boolean, default: false}
+      tool:       {type: string, enum: [mmseqs, kmer], default: mmseqs}
+      method:     {type: string, enum: [easy-cluster, easy-linclust], default: easy-cluster}
+      min_seq_id: {type: number, minimum: 0, maximum: 1, default: 0.99}
+      coverage:   {type: number, minimum: 0, maximum: 1, default: 0.6}
+      cov_mode:   {type: integer, enum: [0, 1, 2, 3, 4, 5], default: 1}
+      k:          {type: integer, minimum: 4, maximum: 32, default: 31}
+      scale:      {type: integer, minimum: 1, default: 50}
+      novelty:    {type: number, minimum: 0, maximum: 1, default: 0.1}
   minlen:          {type: integer, minimum: 0, default: 1000}
   min_contig_orfs: {type: integer, minimum: 1, default: 3}
+  contig_taxonomy: {type: string, default: ""}
+  max_overlap:     {type: number, exclusiveMinimum: 0, maximum: 1, default: 1.0}
+  min_unshared_orfs: {type: integer, minimum: 0, default: 0}
   merge_distance:  {type: integer, minimum: 0, default: 1000}
   edge_padding:    {type: integer, minimum: 0, default: 1000}
   slop:            {type: integer, minimum: 0, default: 1000}
@@ -52,6 +68,14 @@ properties:
       second_pass:       {type: boolean}
       window_half:       {type: integer, minimum: 1, default: 75}
       window_min_aligned: {type: integer, minimum: 1, default: 100}
+      junction_classes:  {type: boolean, default: true}
+      junction_class_half:
+        type: object
+        properties:
+          short: {type: integer, minimum: 1, default: 75}
+          long:  {type: integer, minimum: 1, default: 1000}
+      junction_class_identity: {type: number, minimum: 0, maximum: 1, default: 0.99}
+      junction_class_max_loci: {type: integer, minimum: 1, default: 500}
     required: [short_aligner, short_read_length, long_read_presets, min_mapq, junction_min_mapq, overhang, max_insert, empty_tolerance, second_pass]
   call:
     type: object
@@ -67,8 +91,17 @@ properties:
       min_boundaries:     {type: integer, minimum: 1, maximum: 2}
       contig_min_breadth: {type: number, minimum: 0, maximum: 1}
       contig_breadth_ratio: {type: number, minimum: 0, maximum: 1}
-      lineage_filter:     {type: string, enum: [discordant, not_same, none]}
+      lineage_filter:     {type: string, enum: [discordant, not_same, sequence, none]}
+      sequence_gate:      {type: boolean, default: false}
+      max_excess:         {type: number, exclusiveMinimum: 0, default: 2.0}
+      overlap_k:          {type: integer, minimum: 5, maximum: 32, default: 31}
       unrefined:          {type: string, enum: [exclude, keep], default: exclude}
+      seen:               {type: string, enum: [present, partial, window], default: present}
+      order_by:          {type: string, enum: [timepoint, compartment], default: timepoint}
+      compartment_order: {type: array, items: {type: string}}
+      ambiguous_host:     {type: string, enum: [exclude, keep, resolve], default: resolve}
+      host_min_rank:      {type: string, enum: [d, p, c, o, f, g, s], default: p}
+      shared_junction:    {type: string, enum: [block_absent, pool, ignore], default: block_absent}
     required: [min_reads, alpha, absent_fraction, observed_compartments, prior_compartments, use_taxonomy,
                min_boundaries, contig_min_breadth, contig_breadth_ratio, lineage_filter]
   annotation:

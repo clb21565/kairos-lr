@@ -1,0 +1,13 @@
+# Layer on top of benchmarks/sbr_deep/config.yaml: dereplicate the stage-2 catalogue first, as the
+# original kairos derep-detect did (mmseqs easy-cluster --min-seq-id 0.99 -c 0.6 --cov-mode 1),
+# then rerun detect, assess (6 deep aligns) and call into separate outputs. Reason: many contigs
+# have near-identical copies (e.g. mphA partner 875_PPQYX0519D_HS: 187 other contigs at >= 99%,
+# 61% of its bases in >= 3 copies), which spreads reads over copies at MAPQ 0.
+#   EXTRA_CONFIG="benchmarks/sbr_deep/config.yaml benchmarks/sbr_deep/config_derep.yaml" \
+#     sbatch slurm/kairos_driver.sbatch assess call
+# Contig names change only for merged contigs: results/detect/sbr_derep.derep/clusters.tsv maps
+# each original contig to its representative (compare_pairs.py --clusters).
+catalogue_name: sbr_derep
+call_dir: results/call_deep_derep
+derep:
+  enabled: true

@@ -46,6 +46,11 @@ contig:  [ own flank ][======= shared segment =======][ own flank ]
 An internal region has two breakpoints. A region that reaches a contig end has one breakpoint
 (or none).
 
+## `results/detect/<name>.derep/` (only with `derep.enabled`)
+
+- `rep_seq.fasta`: the dereplicated catalogue (cluster representatives), staged as `<name>.fa`.
+- `clusters.tsv`: representative, member: every input contig and the contig it became.
+
 ## `results/detect/<name>.features/`
 
 ### `events.tsv`: one row per region pair
@@ -142,6 +147,32 @@ This is each event contig's **own sequence**: the whole contig minus all of its 
 shared segments. Depth and breadth over it show whether the host contig itself is in a
 sample, as opposed to only its mobile segment.
 
+### `junction_classes.tsv` and `junction_loci.tsv` (with `assess.junction_classes`, default on)
+
+A junction read only says "this junction sequence is in the sample". If the same sequence
+occurs in several catalogue contigs, the aligner puts each read on one copy at random or ties
+it (MAPQ 0), so the breakpoint's own count loses reads and an `absent` call can be wrong. The
+original kairos assess avoided this by clustering its 150 bp windows at 99% before salmon.
+`junction_classes.py` does the same on the catalogue: the window of ±`assess.junction_class_half` bp
+around every breakpoint is aligned back to the whole catalogue (mappy, secondary hits kept), and every full-length hit with identity ≥ `assess.junction_class_identity` (0.99)
+is a **locus** carrying the same junction. Breakpoints that share a locus form one **junction
+class**. The window is the reads' scale: ±75 bp (sr preset) for short reads, ±1000 bp (asm5 preset)
+when every sample is long-read, since a long read is placed uniquely wherever copies differ within
+its reach and a 150 bp window would join copies it never confuses. Loci need not be breakpoints: a contig can carry the junction where detect placed no
+breakpoint.
+
+`junction_classes.tsv`, one row per breakpoint:
+
+| column | meaning |
+|---|---|
+| `junction_class` | class ID (JC…) |
+| `status` | `unique` (one locus: nothing changes), `shared` (≥ 2 loci), `repeat` (own locus not found, or more than `assess.junction_class_max_loci` hits: the list is incomplete; treated as shared) |
+| `n_loci`, `n_contigs`, `n_bps` | loci, contigs and breakpoints in the class |
+
+`junction_loci.tsv`, one row per locus of every class with ≥ 2 loci: `junction_class`,
+`contig`, `pos`, `strand`, `bp_ids` (breakpoints at that locus, if any). Assess counts reads
+at these.
+
 ## `results/assess/<sample>/`
 
 `<sample>.breakpoint_counts.tsv` has one row per breakpoint:
@@ -154,6 +185,11 @@ sample, as opposed to only its mobile segment.
 | `window_reads_tied` | reads that pass the same window rule but have MAPQ < `assess.junction_min_mapq` (MAPQ 0 by default): the aligner found an equally good placement elsewhere, typically a sister contig identical across the junction. Only primary alignments count, so each tied read sits on one of its equal copies at random and the total is split between them. These are the reads the original 99% window clustering would have credited to the cluster. Metadata only |
 | `flank_depth` | mean depth over `flanks.bed`, at MAPQ ≥ `assess.min_mapq` |
 | `mean_read_len`, `overhang` | used for λ |
+
+`<sample>.junction_class_counts.tsv` (with junction classes) has one row per class with ≥ 2
+loci: `span`, reads spanning the junction at any of its loci with ≥ `overhang` bp each side,
+**MAPQ 0 included** (the copies are identical over the window, so a tie can only be between
+them); `loci_with_reads`. This adds one small BAM lookup per locus and no extra pass over the reads.
 
 `<sample>.empty_site_counts.tsv` has one row per empty site:
 
@@ -212,7 +248,10 @@ events it belongs to). If one segment takes part in several events, it appears o
 | `contig_depth`, `contig_breadth` | pooled values with `call.pool: observation`. Depths add; breadths combine as 1 − ∏(1 − bᵢ) |
 | `lam`, `p_miss` | expected spanning reads if all hosts carry the segment, and P(N < *k* \| λ·f) |
 | `empty` | empty-site templates |
-| `carrier_frac_depth` | n_span / λ |
+| `carrier_frac_depth` | n_span / λ (empty for segments with a shared junction) |
+| `n_span_own` | spanning reads at the segment's own breakpoints, as before junction classes |
+| `n_span_class` | spanning reads over every locus of the segment's junction classes (ties included). At a shared junction this is what the junction is worth in the sample as a whole, spread over `junction_loci` copies |
+| `junction_loci` | most loci any of the segment's breakpoints has (1 = all unique) |
 | `carrier_frac_empty` | n / (n + empty) |
 | `n_window` | `window_reads` summed over the segment's breakpoints (and pooled samples) |
 | `n_window_tied` | `window_reads_tied` summed the same way (metadata) |
@@ -222,7 +261,17 @@ events it belongs to). If one segment takes part in several events, it appears o
 The last three reproduce kairos assess for comparison with the paper. They are not used to call
 `state`. Two differences remain: windows sit on the mappy-refined breakpoints, not on the raw
 asm5 alignment ends, and windows are not clustered at 99%, so reads tied between identical
-junctions (MAPQ 0) are not counted. They are reported separately as `n_window_tied`.
+junctions (MAPQ 0) are not counted. They are reported separately as `n_window_tied`. (The
+junction classes do count them, in `n_span_class`, and with `call.shared_junction: pool` in
+`n` / `n_span` too.)
+
+What a shared junction's class count may do is `call.shared_junction`:
+
+| mode | effect |
+|---|---|
+| `block_absent` (default) | the class count only keeps the segment out of `absent` (`n_span_class` ≥ *k* with `junction_loci` > 1 → `undetermined`). `n`, `n_left`/`n_right` and `n_span` stay the segment's own reads, so `partial` and `present` still name a host |
+| `pool` | the class count replaces the breakpoint's own count, so it also drives `partial` and `present`. Those then say the junction is in the sample, not which host carries it (see `ambiguous_host`); on the SBR deep catalogue 76% of breakpoints are shared over a median of 13 loci, and presence rises about fourfold |
+| `ignore` | `n_span_class` and `junction_loci` are reported, nothing else changes |
 
 `state` takes one of four values:
 
@@ -230,11 +279,31 @@ junctions (MAPQ 0) are not counted. They are reported separately as `n_window_ti
 |---|---|
 | `present` | the segment has ≥ `call.min_boundaries` breakpoints, **every** breakpoint has ≥ *k* junction reads, **and** `contig_state` is present |
 | `partial` | ≥ *k* junction reads in total, but not present: one boundary only, a contig-end segment, or the host contig not detected |
-| `absent` | n < *k* and P(N < *k* \| λ·f) ≤ α |
+| `absent` | n < *k* and P(N < *k* \| λ·f) ≤ α. Not given at a shared junction whose class has ≥ *k* reads (`call.shared_junction`): the segment's own count is then not evidence of absence |
 | `undetermined` | anything else (too shallow), or no breakpoints |
 
 ### `insitu_events.tsv`
 
+- `order_by` says what put one observation before another, and so what the event claims.
+  - `timepoint` (default): the usual in situ question. The recipient's segment was not
+    present earlier and is present now, so something changed during the interval.
+  - `compartment`: there is no time series, and the compartments themselves are the order
+    (`call.compartment_order`, else the `prior` ones then the rest). `timepoint` in the
+    output then holds the compartment the event was called in, and `prev_timepoint` the one
+    it was compared against. Written for a paired influent/sludge design: the element is in
+    the influent on one contig and in the sludge joined to another organism, and not in the
+    influent joined to that organism. **This is a hypothesis about where an element came
+    from, not evidence that it moved during an interval** -- the two communities were
+    sampled once each, so the sludge host may have carried it before the water arrived, or
+    acquired it from something the sampling missed. `prior` and `observed` must be disjoint
+    here, or nothing is ever new.
+- `prev_lam` and `prev_p_miss` say how well powered the upstream comparison was: the expected
+  spanning reads at the recipient's junction in the prior compartment, and the probability of
+  having seen none if it were carried. Under `order_by: compartment` these carry the weight of
+  the whole claim -- an influent sample too shallow to see a rare organism reports `absent` for
+  want of reads, not for want of the element. A tier A event with `prev_lam` below `call.min_reads`
+  is an absence nobody could have detected. Both are reported rather than filtered on, because
+  what counts as enough depends on the design.
 - A recipient or donor must be `present` at the timepoints that define the event.
 - `partial` never counts as seen before: a segment that was `partial` earlier can still be
   called new later (it only lowers the tier to B).
@@ -257,8 +326,34 @@ junctions (MAPQ 0) are not counted. They are reported separately as `n_window_ti
 - `not_same` also keeps unresolved events.
 - `none` keeps every event.
 
+With junction classes, every event reports `recipient_junction_contigs` /
+`donor_junction_contigs` (other contigs carrying a junction of that side's segment),
+`*_junction_repeat` and, with taxonomy, `*_junction_discordant` (those of them whose lineage is
+discordant with the side's own contig). Shared only within one lineage (redundant assemblies of
+the same host) is never at issue.
+
+`call.ambiguous_host` decides what happens to an event whose recipient junction is carried by a
+discordant lineage or is a repeat, where the reads cannot place the transfer in one contig:
+
+| mode | what it does |
+|------|--------------|
+| `resolve` (default) | name the taxon the candidate hosts agree on, and keep the event when that reaches `call.host_min_rank` (default `p`). Contigs that disagree about which one often agree about what organism; on the SBR deep catalogue 61% of shared junctions agree at phylum or deeper, and only 0.2% of classes have fewer than two classified candidates, so the agreement is between independent contigs rather than a contig with itself |
+| `exclude` | move the event to `insitu_excluded.tsv` with reason `ambiguous_host` |
+| `keep` | call it unchanged |
+
+Under `resolve` every event also carries `recipient_host_candidates` (contigs carrying this
+junction, its own included), `recipient_host_assigned` (how many of those are classified),
+`recipient_host_rank` and `recipient_host_taxon` (the deepest agreed rank and its name, so an
+event resolved at phylum is a weaker claim rather than a failed one), and
+`recipient_host_relation` (that consensus against the donor's lineage: `discordant` is a
+transfer between taxa even when neither contig can be named). A domain-only consensus never
+counts as placed -- almost every contig is Bacteria -- which is why `host_min_rank` starts at
+`p`. Resolution is conditional on the catalogue holding every carrier of the junction;
+`tools/kmer_redundancy.py --sample` measures how far that holds, and `tools/host_consensus.py`
+reports the rank distribution without running a call.
+
 Removed events are written to `insitu_excluded.tsv`, with a `reason` column (`unrefined`,
-`lineage_same`, `lineage_unresolved`, …).
+`lineage_same`, `lineage_unresolved`, `ambiguous_host`, …).
 
 Other columns:
 
@@ -269,3 +364,19 @@ Other columns:
   that call the recipient present at t: always 1 when pooled, and the number of libraries
   that show it on their own with `call.pool: sample`.
 - `persistence` can be `yes`, `partial`, `no`, `undetermined` or `NA`.
+With `call.lineage_filter: sequence` or `call.sequence_gate: true`, every event also carries how
+much of its two contigs is shared sequence rather than just the region they were called on:
+
+| column | meaning |
+|---|---|
+| `pair_region_bp` | the regions this contig pair shares, summed over all its events |
+| `pair_events` | how many events that pair carries |
+| `excess_ratio` | shared canonical k-mers over `pair_region_bp`; near 1 means the pair shares its regions and nothing else, 3 means three times that |
+
+An event whose `excess_ratio` is above `call.max_excess` goes to `insitu_excluded.tsv` with
+reason `shares_genome`: its two contigs are one organism assembled twice, which looks exactly
+like a transfer to any rule that only asks whether two contigs share a region. The lineage
+filter catches that case when both contigs are classified; this catches it when they are not,
+which on the SBR deep catalogue is 61% of what the filter rejects. Empty when a contig is
+missing from the catalogue -- no measurement, so no exclusion.
+

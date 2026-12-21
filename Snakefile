@@ -25,6 +25,8 @@ THREADS = config["threads"]
 CATALOGUE = config["catalogue"]
 CAT = config["catalogue_name"]
 DET = f"results/detect/{CAT}"
+# call outputs; set call_dir to keep a second call run (other samples, same catalogue) apart
+CALLDIR = config.get("call_dir") or "results/call"
 
 # ── Samples (only needed for assess / call) ─────────────────────────────────
 SAMPLES = None
@@ -49,6 +51,8 @@ MINSEQID      = config["min_seq_id"]
 MINQUERYCOVER = config["min_cov"]
 MINLEN        = config["minlen"]
 MIN_CONTIG_ORFS = config["min_contig_orfs"]
+MAX_OVERLAP     = config.get("max_overlap", 1.0)
+MIN_UNSHARED    = config.get("min_unshared_orfs", 0)
 
 # ── Region detection parameters ─────────────────────────────────────────────
 # merge_distance: candidate HGT ORFs closer than this (bp) are merged into one region
@@ -76,6 +80,19 @@ FEATURES = config["features"]
 
 # ── Assess parameters (read mapping, count_features.py) ─────────────────────
 ASSESS = config["assess"]
+# shared junction classes (junction_classes.py): on unless assess.junction_classes is false
+JCLASS = bool(ASSESS.get("junction_classes", True))
+# Junction classes are built once per catalogue, at the scale of the run's reads: a +-75 bp window
+# for short reads, a wider one for long reads, which see kilobases past the junction and so do not
+# confuse copies that differ within that reach. A run mixing both is classed at the short scale,
+# the only one at which short reads' ties are pooled (long reads are then over-pooled, never lost).
+_JC_HALF = ASSESS.get("junction_class_half") or {}
+_RTYPES = set(SAMPLES["read_type"]) if SAMPLES is not None else set()
+JCLASS_SCALE = "long" if _RTYPES and not _RTYPES & {"short_pe", "short_se"} else "short"
+JCLASS_HALF = int(_JC_HALF.get(JCLASS_SCALE) or ASSESS.get("window_half", 75))
+if JCLASS and _RTYPES & {"short_pe", "short_se"} and _RTYPES - {"short_pe", "short_se"}:
+    print(f"junction classes: short and long reads on one catalogue, classed at the short-read scale "
+          f"(+-{JCLASS_HALF} bp); long-read counts are pooled more than they need be", file=sys.stderr)
 
 # ── Call parameters (detect_state.py, insitu.py) ────────────────────────────
 CALL = config["call"]
@@ -93,6 +110,7 @@ regions   = os.path.join(SCRIPTS_DIR, "regions-v2.py")
 get_HGT   = os.path.join(SCRIPTS_DIR, "get_hgt-v2.py")
 build_features = os.path.join(SCRIPTS_DIR, "build_features.py")
 count_features = os.path.join(SCRIPTS_DIR, "count_features.py")
+junction_classes = os.path.join(SCRIPTS_DIR, "junction_classes.py")
 detect_state   = os.path.join(SCRIPTS_DIR, "detect_state.py")
 insitu         = os.path.join(SCRIPTS_DIR, "insitu.py")
 
@@ -139,10 +157,10 @@ def assess_targets():
 def call_targets():
     if SAMPLES is None:
         return []
-    targets = ["results/call/states.tsv"]
+    targets = [f"{CALLDIR}/states.tsv"]
     # in situ calls need every sample placed in time
     if "timepoint" in SAMPLES and (SAMPLES["timepoint"] != "").all():
-        targets.append("results/call/insitu_events.tsv")
+        targets.append(f"{CALLDIR}/insitu_events.tsv")
     return targets
 
 rule all:

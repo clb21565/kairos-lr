@@ -1,0 +1,15 @@
+# Layer on top of config.yaml + config_derep.yaml: keep the junction classes, but let a shared
+# junction's class count only block `absent` (call.shared_junction, the default since 2aaaea5),
+# into a call dir of its own so the pooled run (results/call_deep_derep) stays for comparison.
+# Reason: on this catalogue 76% of breakpoints are shared over a median of 13 loci, and at the
+# mphA partner junctions the class has 30-76 reads over 17-50 loci while the segment's own count
+# is 0 -- a pooled `present` cannot name the host, which is what an in situ recipient claims.
+#   EXTRA_CONFIG="benchmarks/sbr_deep/config.yaml benchmarks/sbr_deep/config_derep.yaml \
+#     benchmarks/sbr_deep/config_blockabsent.yaml" sbatch slurm/kairos_driver.sbatch call
+# Only call runs again (detect and assess outputs are reused).
+catalogue_name: sbr_derep
+call_dir: results/call_deep_derep_ba
+derep:
+  enabled: true
+call:
+  shared_junction: block_absent

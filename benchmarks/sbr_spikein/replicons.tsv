@@ -1,0 +1,3 @@
+genome_id	replicon_id	fasta	carries_element
+p1b4	pEC	data/plasmids/Ec_real_spike.fasta	yes
+p1b9	pAR	data/plasmids/Ar_real_nospike.fasta	no

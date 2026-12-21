@@ -1,0 +1,17 @@
+# SBR spike-in, stage 2: the planted event on the published SBR catalogue, with the planted
+# reads mixed into real SBR metagenomes.
+# Overrides config/config.yaml:
+#   snakemake assess call --configfile config/config.yaml benchmarks/sbr_spikein/config.yaml
+#
+# Run from the repo root, like the other benchmarks; every path here is repo-root-relative.
+# make_stage2_catalogue.sh writes both files: the published catalogue with the planted contigs
+# appended (the empty recipient deliberately NOT in it, see README), and the sample sheet of
+# spikein.py build with its read paths rewritten from build-relative to repo-root-relative.
+catalogue: benchmarks/sbr_spikein/stage2/catalogue.fa
+catalogue_name: sbr_spikein
+samples: benchmarks/sbr_spikein/stage2/samples.tsv
+call:
+  observed_compartments: [ML]   # recipients live in mixed liquor
+  prior_compartments: []        # seen-before: any compartment, influent included
+  lineage_filter: discordant
+  use_taxonomy: true

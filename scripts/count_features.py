@@ -25,6 +25,13 @@ for each event contig (contigs.bed: the contig minus all its regions and shared 
   depth        mean depth over it
   breadth      fraction of its bases covered by at least one read
 
+for each shared junction class (--junction-loci, from junction_classes.py: the same junction
+window at several catalogue loci):
+
+  span         reads spanning the junction at any locus of the class, ties (MAPQ 0) included:
+               the copies are identical over the window, so a tie can only be between them
+  loci_with_reads  loci of the class with at least one such read
+
 and for each empty site (contig with its shared segment removed):
 
   empty_split  reads whose alignment jumps from the left flank straight to the right flank,
@@ -89,6 +96,9 @@ def parse_args(argv=None):
                         help="aligned bp inside the window for a read to count in window_reads")
     parser.add_argument("--junctions", default="",
                         help="junctions.fa from build_features.py; enables the second pass (short reads)")
+    parser.add_argument("--junction-loci", default="",
+                        help="junction_loci.tsv from junction_classes.py; counts each shared class")
+    parser.add_argument("--out-classes", default="", help="junction_class_counts.tsv (with --junction-loci)")
     parser.add_argument("--out-breakpoints", required=True)
     parser.add_argument("--out-empty-sites", required=True)
     parser.add_argument("--out-contigs", required=True)
@@ -153,6 +163,19 @@ class Counter:
                 span += 1
         bridge = self.bridges(contig, pos, side) if self.paired else 0
         return span, bridge
+
+    def class_span(self, loci):
+        """Spanning reads over all loci [(contig, pos), ...] of a junction class, MAPQ 0 included."""
+        a = self.a
+        span = with_reads = 0
+        for contig, pos in loci:
+            n = 0
+            for read in self.bam.fetch(contig, max(0, pos - 1), pos + 1):
+                if usable(read, 0) and spans(read, pos, a.overhang, a.max_gap):
+                    n += 1
+            span += n
+            with_reads += n > 0
+        return span, with_reads
 
     def window(self, contig, pos):
         """(reads, tied reads) with >= window_min_aligned bp aligned inside [pos - half, pos + half).
@@ -349,6 +372,18 @@ def main(argv=None):
     out["mean_read_len"] = round(sum(lengths) / len(lengths), 1) if lengths else float("nan")
     out["overhang"] = args.overhang
     out.to_csv(args.out_breakpoints, sep="\t", index=False, float_format="%.3f")
+
+    if args.junction_loci:
+        if not args.out_classes:
+            sys.exit("--junction-loci needs --out-classes")
+        jl = pd.read_csv(args.junction_loci, sep="\t", dtype={"junction_class": str})
+        crow = []
+        for cid, d in jl.groupby("junction_class", sort=False):
+            span, with_reads = counter.class_span(list(zip(d["contig"], d["pos"])))
+            crow.append({"sample": args.sample, "junction_class": cid, "span": span,
+                         "loci_with_reads": with_reads})
+        pd.DataFrame(crow, columns=["sample", "junction_class", "span", "loci_with_reads"]).to_csv(
+            args.out_classes, sep="\t", index=False)
 
     erows = []
     for r in es.itertuples(index=False):
