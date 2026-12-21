@@ -117,6 +117,18 @@ paper in Q1 2027, (3) in parallel, scale to the plant-wide catalogue.
 
 ## Open issues and known limits
 
+- **An `unresolved` event's tier depends on which side is `segment_1`**
+  ([#5](https://github.com/clb21565/kairos-lr/issues/5), found 2026-12-21). `call_group` keeps
+  one row per (event, timepoint), and when both orientations qualify as unresolved it keeps the
+  first and skips the second, so `tier` and `prev_state` come from `segment_1`'s prior state
+  alone. An event whose `segment_1` was `undetermined` upstream and whose `segment_2` was
+  `absent` is reported tier B, although the other orientation is tier A. Directed events are
+  unaffected (a directed call already wins, and its orientation is set by the donor's prior
+  presence), and the error can only lower a tier, **so the Aalborg West 102 are all genuine
+  tier A**; what may be undercounted is how many of the 18,294 tier B events are really A.
+  51 of the 102 are unresolved, so this is live in that run. Suggested fix in the issue: pick
+  the orientation with the stronger prior state (absent > partial > undetermined >
+  not_observed), since an unresolved event's recipient/donor labels carry no directional claim.
 - **get_hgt filters that are documented but not applied:** the criterion-2 docstring says
   internal regions only, and `--min-region-len 1000` is parsed but never used. Decide whether
   they are rules; if so, apply them in one place both branches use.
