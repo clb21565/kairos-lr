@@ -104,6 +104,11 @@ if CALL["lineage_filter"] != "none" and not CALL["use_taxonomy"]:
 
 # ── Script paths ────────────────────────────────────────────────────────────
 SCRIPTS_DIR = config.get("scripts_dir") or os.path.join(workflow.basedir, "scripts")
+# Helper scripts in tools/ are invoked by rules too, so they need the same treatment as
+# scripts/: a bare "python tools/x.py" is resolved against the RUN directory (snakemake -d),
+# not against the repo, and fails for every run started outside the repo root -- which is the
+# invocation docs/quickstart.md gives. tests/test_workflow_paths.py guards this.
+TOOLS_DIR = config.get("tools_dir") or os.path.join(workflow.basedir, "tools")
 
 kairos_dd = os.path.join(SCRIPTS_DIR, "kairos-dd-v2.py")
 regions   = os.path.join(SCRIPTS_DIR, "regions-v2.py")
@@ -113,6 +118,9 @@ count_features = os.path.join(SCRIPTS_DIR, "count_features.py")
 junction_classes = os.path.join(SCRIPTS_DIR, "junction_classes.py")
 detect_state   = os.path.join(SCRIPTS_DIR, "detect_state.py")
 insitu         = os.path.join(SCRIPTS_DIR, "insitu.py")
+
+subset_taxonomy = os.path.join(TOOLS_DIR, "subset_taxonomy.py")
+kmer_derep      = os.path.join(TOOLS_DIR, "kmer_derep.py")
 
 
 # ── Startup checks ───────────────────────────────────────────────────────────

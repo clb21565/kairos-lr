@@ -1,0 +1,32 @@
+# Environment for the CI integration jobs: the launcher env (environment.yml) plus the tools
+# the per-rule envs in workflow/envs/ install, at the same versions, so CI exercises the same
+# tool versions a --use-conda run would. Usable locally too:
+#   micromamba create -f .github/envs/ci.yml && micromamba activate kairos-ci
+name: kairos-ci
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - python=3.12
+  - snakemake>=9.9
+  - pandas>=2.2
+  - numpy
+  - scipy
+  - networkx
+  - pysam>=0.22
+  - mappy>=2.26
+  - pytest
+  # workflow/envs/orfs.yaml
+  - prodigal=2.6.3
+  - seqkit=2.8
+  - samtools=1.21
+  # workflow/envs/mmseqs.yaml
+  - mmseqs2>=15
+  # workflow/envs/align.yaml
+  - strobealign>=0.14
+  - minimap2>=2.28
+  # workflow/envs/python.yaml
+  - bedtools=2.31
+  # .tests/make_sim_data.py
+  - wgsim

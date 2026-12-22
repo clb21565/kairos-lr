@@ -760,6 +760,64 @@ rows with `recipient_junction_contigs > 0` and (`recipient_junction_repeat` or
 their recipients concentrate in a few contigs (5,239 recipient contigs over 18,396 events means
 they do not in general); and the `unrefined` 31,283, which `--unrefined keep` would let through.
 
+## 2026-12-22, get_hgt's rank rule and lineage parsing were wrong; CI added
+
+An audit of the branch ran the suite (273 pass), `run_sim.py` and `run_spikein.py` (9/9
+planted events), and then went at `scripts/get_hgt-v2.py`, which **no test had ever
+executed**: both integration tests skip taxonomy (`gtdb_db` empty), so criteria 1 and 2, the
+union-find grouping and the donor-recipient annotation never ran outside a real HPC job. Two
+defects were sitting there.
+
+**1. A pair was counted at several ranks at once.** `hgt_levels` compared each rank only with
+the rank immediately above it, so a pair diverging at phylum but sharing a *class name* was
+counted again at order. The README's claim -- "the most inclusive taxonomic rank at which
+discordance occurs" -- was not what the code did, and the per-rank counts in `.hgt/` were
+inflated by an unknown amount. `insitu.py`'s `lineage_relation` had the rule right all along,
+which is why the two never agreed. Now `discordance_rank()` walks d->s and places each pair at
+the first rank where both are named and differ, stopping at the first unnamed rank, exactly as
+`insitu.py` does. `tests/test_get_hgt.py::test_discordance_rank_matches_insitu` pins the two
+implementations together so they cannot drift again.
+
+**Expect the per-rank counts to fall**, for two reasons: no more double counting, and a pair
+whose lineages run out above a rank is no longer counted below it. Anything quoted from
+`.hgt/` before 2026-12-22 has to be regenerated. The union-find grouping runs on `allHGT2`,
+so group sizes change too -- possibly relevant to the shelved "exploding groups" issue, since
+some of those edges were double-counted ranks.
+
+**2. GTDB names were being mangled in the report.** `read_taxonomy` stripped rank prefixes with
+`r"[a-z]_" -> ""`, which also ate a letter out of every GTDB suffix:
+`Myxococcota_A` -> `MyxococcotA`, `Pseudomonas_E` -> `PseudomonaE`, `coli_D` -> `colD`. Both
+sides mangled identically, so *discordance calls were unaffected*; what was wrong is every
+taxon name written into `.hgt/` and the group report -- including the Myxococcota /
+Myxococcota_A distinction the whole SBR reading turns on. Now parsed by rank prefix, which also
+fixes a latent one: an mmseqs lineage that begins with a root / no-rank entry
+(`-_root;d_Bacteria;...`) was split positionally and shifted every name one rank too deep.
+
+Each level's frame now carries a `discordant_rank` column, so the union of the levels still
+says where each row came from (part of the "add the criterion-2 rank to events.tsv" item
+above, not all of it).
+
+**3. Two rules could not run outside the repo root.** `reuse_contig_taxonomy` and
+`derep_catalogue_kmer` called `python tools/...` by a bare relative path, which snakemake
+resolves against the **run** directory (`-d`), not the repo. The invocation in
+`docs/quickstart.md` fails with FileNotFoundError. Both are features Aalborg West depends on
+(`contig_taxonomy` reuse, `derep.tool: kmer`); they worked only because the HPC jobs are
+submitted from the repo root. Now anchored to `TOOLS_DIR` (`workflow.basedir`), like
+`SCRIPTS_DIR`, and guarded by `tests/test_workflow_paths.py`.
+
+**4. CI.** `.github/workflows/test.yml`: unit tests on 3.12 and 3.13, and `run_sim.py` started
+from a directory *outside* the repo, which is what makes point 3 stay fixed. Spike-in weekly.
+`ruff` advisory for now -- note that ruff flags `min_region_len` in `get_hgt-v2.py` as assigned
+and never used, i.e. the documented `--min-region-len` filter, so the lint job would have
+reported that known issue from day one. Still open: `minlen` in `config/config.yaml` is read
+into `MINLEN` in the Snakefile and used by no rule, while the README documents it as
+"minimum ORF/region length considered". Decide whether these two are rules; if so, apply them
+in one place both branches use.
+
+**Not done here:** the three scripts still parse lineages in two places (`get_hgt-v2.py` and
+`insitu.py`). A shared `scripts/lineages.py` is the real fix; the cross-check test is the
+cheap guard until then.
+
 ## Working on the code
 
 - Code, unit tests, simulations and dry runs run locally. Real runs (GTDB taxonomy, full

@@ -46,7 +46,7 @@ rule derep_catalogue_kmer:
         "../envs/python.yaml"
     shell:
         """
-        python tools/kmer_derep.py --catalogue {input} --all -k {params.k} \
+        python {kmer_derep} --catalogue {input} --all -k {params.k} \
             --scale {params.scale} --novelty {params.novelty} \
             --out-fasta {output.fa} --out-clusters {output.clusters}
         """

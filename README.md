@@ -1,5 +1,7 @@
 # kairos-lr
 
+[![tests](https://github.com/clb21565/kairos-lr/actions/workflows/test.yml/badge.svg)](https://github.com/clb21565/kairos-lr/actions/workflows/test.yml)
+
 A Snakemake pipeline that detects horizontal gene transfer (HGT) in a metagenomic contig catalogue, tracks each transferred region in sequenced samples, and calls transfers that happened within the sampled system over time (in situ HGT).
 
 > **Status:** pre-release / actively developed. Interfaces, config keys, and output schemas may still change before the first tagged version.
