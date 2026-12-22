@@ -129,6 +129,19 @@ paper in Q1 2027, (3) in parallel, scale to the plant-wide catalogue.
   51 of the 102 are unresolved, so this is live in that run. Suggested fix in the issue: pick
   the orientation with the stronger prior state (absent > partial > undetermined >
   not_observed), since an unresolved event's recipient/donor labels carry no directional claim.
+- **A resolved ambiguous host can stop being discordant with the donor**
+  ([#6](https://github.com/clb21565/kairos-lr/issues/6), found 2026-12-22). The lineage filter
+  runs before `--ambiguous-host` and compares *contigs*; when resolve then names the host at a
+  shallower rank, that rank can agree with the donor or stop short of where they differ, and the
+  event is still reported with its tier. `recipient_host_relation` holds the answer and no code
+  reads it (`drop` tests the consensus depth only). Reproduced end to end: recipient
+  *Agitococcus*, donor *Pseudomonas* (discordant at order, so the event passes the filter), the
+  donor itself a candidate host for the recipient's junction, consensus *Gammaproteobacteria* --
+  kept at tier A with `recipient_host_relation unresolved`. Only ambiguous events that resolve
+  are affected, so on Aalborg West this is live for the 13 tier A events at a shared recipient
+  junction. Unlike #5 the error keeps an event that should go, rather than lowering a tier.
+  Preferred fix in the issue: a `--host-relation discordant|any` flag defaulting to `discordant`,
+  with `event_cards.py` flagging it beside `shallow discordance`.
 - **get_hgt filters that are documented but not applied:** the criterion-2 docstring says
   internal regions only, and `--min-region-len 1000` is parsed but never used. Decide whether
   they are rules; if so, apply them in one place both branches use.
@@ -719,6 +732,11 @@ drawn in the wrong coordinates. Run:
 
     prokka --outdir regions/PROKKA --prefix regions --kingdom Bacteria --cpus 8 regions/regions.fa
     python tools/region_genes.py --regions regions/ --prokka regions/PROKKA --out regions/genes.html
+
+**How many ambiguous events survived resolve on Aalborg West is not on the record** -- only
+the 6,343 removed are. It is in the run's stderr, or one pass over `insitu_events.tsv` counting
+rows with `recipient_junction_contigs > 0` and (`recipient_junction_repeat` or
+`recipient_junction_discordant > 0`). Worth having beside #6, which applies to exactly those rows.
 
 **Not yet checked.** Whether the 51 directed tier A events survive reading individually; whether
 their recipients concentrate in a few contigs (5,239 recipient contigs over 18,396 events means
