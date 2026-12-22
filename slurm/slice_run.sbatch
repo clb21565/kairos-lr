@@ -37,7 +37,7 @@ fi
 : "${PYENV:?no env with mappy + pysam + pandas under .snakemake/conda; set PYENV}"
 SCRIPTPY=$PYENV/bin/python
 if [ -z "$TOOLPY" ]; then
-    "$SCRIPTPY" -c "import yaml" 2>/dev/null || { echo "no python with pandas + pysam + yaml: submit from the snakemake env" >&2; exit 1; }
+    "$SCRIPTPY" -c "import yaml" 2>/dev/null || { echo "the slice tool needs a python with pandas + pysam + yaml: activate kairos-lr, python -m pip install pysam if it is missing, and resubmit from that shell" >&2; exit 1; }
     TOOLPY=$SCRIPTPY
 fi
 echo "tool: $TOOLPY   scripts: $SCRIPTPY"

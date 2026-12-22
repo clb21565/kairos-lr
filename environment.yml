@@ -10,4 +10,5 @@ dependencies:
   - snakemake>=9.9
   - snakemake-executor-plugin-slurm
   - pandas
+  - pysam            # tools/slice_run.py, run by slurm/slice_run.sbatch in this env
   - wgsim            # only for the simulated test data (.tests/make_sim_data.py)

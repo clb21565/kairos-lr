@@ -617,11 +617,15 @@ back in input order, so the tables are byte-identical to one process's: checked 
 script on every `.tests/sim` and `.tests/spikein` BAM and on 2,000 synthetic long-read breakpoints
 (25.3 s before, 13.6 s with 2 processes on 2 CPUs). `mean_read_len` depends on which 100,000 reads
 come first, so workers return their read lengths in order. A worker killed for memory raises
-`BrokenProcessPool` at once instead of hanging until the time limit. **Not yet timed on Aalborg
-West**: the speed-up there may be limited by reading `/projects`, or by single very deep contigs
-(one contig is one unit of work), and the profile's 32 G is a guess. Each feature still makes its
-own BAM lookups, so long reads are decoded many times over; one pass per contig is the next step
-if this is not enough. The rule changed, so Snakemake may want to recount finished samples: do a
+`BrokenProcessPool` at once instead of hanging until the time limit. **Timed on the Aalborg
+West slice (job 4275679, 16 CPUs): `count` about 10 min for both samples against 2 h 57 m on one,
+`verify` identical on every table.** Minutes for breakpoints / classes / empty sites / contigs:
+AAI9 1.3 / 0.9 / 0.1 / 0.7, AAAS11 2.1 / 1.9 / 0.2 / 2.3. That is more than 16x, so something
+besides the CPUs helped (cached files or a quieter disk are guesses). Scaled up from the slice, a
+full recount should take 1-2 h for AAI9 and 3-4 h for AAAS11: an estimate, not a measurement.
+Memory at full size is not measured either; the profile's 32 G is a guess. Each feature still
+makes its own BAM lookups, so long reads are decoded many times over; one pass per contig would
+fix that but is not worth the rewrite at these times. The rule changed, so Snakemake may want to recount finished samples: do a
 `-n` first, and use `--rerun-triggers mtime` to keep finished counts.
 
 **The full Aalborg West run finished (2026-12-20) and made in situ calls** (its call directory is
