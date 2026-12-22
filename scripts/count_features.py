@@ -52,11 +52,18 @@ Junction reads lie partly in shared sequence, so aligners give them modest MAPQ 
 only has to exclude ties (MAPQ 0). Only primary alignments (and, for empty sites, supplementary
 pieces) are used; secondary, duplicate and QC-fail reads are skipped.
 Coordinates are 0-based, half-open, as in build_features.py.
+
+--threads N splits the breakpoints, classes, empty sites and contigs into chunks of --chunk
+features and counts them in N processes, each with its own BAM handle. Results are put back in
+input order, so the tables are byte-identical whatever N and --chunk are.
 """
 
 import argparse
+import multiprocessing
 import re
 import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
 
 import mappy
 import numpy as np
@@ -65,6 +72,7 @@ import pysam
 
 SHORT_TYPES = {"short_pe", "short_se"}
 REF_OPS = {0, 2, 3, 7, 8}            # M, D, N, =, X consume the reference
+MAX_LENGTHS = 100000                  # reads that set mean_read_len
 CIGAR_RE = re.compile(r"(\d+)([MIDNSHP=X])")
 
 
@@ -98,6 +106,9 @@ def parse_args(argv=None):
                         help="junctions.fa from build_features.py; enables the second pass (short reads)")
     parser.add_argument("--junction-loci", default="",
                         help="junction_loci.tsv from junction_classes.py; counts each shared class")
+    parser.add_argument("--threads", type=int, default=1,
+                        help="processes; the output does not depend on it")
+    parser.add_argument("--chunk", type=int, default=200, help="features per task")
     parser.add_argument("--out-classes", default="", help="junction_class_counts.tsv (with --junction-loci)")
     parser.add_argument("--out-breakpoints", required=True)
     parser.add_argument("--out-empty-sites", required=True)
@@ -152,7 +163,7 @@ class Counter:
                 sys.exit(f"could not load {args.junctions}")
 
     def note_length(self, read):
-        if len(self.read_lengths) < 100000:
+        if len(self.read_lengths) < MAX_LENGTHS:
             self.read_lengths.append(read.infer_read_length() or read.query_length)
 
     def breakpoint(self, contig, pos, side):
@@ -347,61 +358,143 @@ class Counter:
         return names
 
 
+# ── one function per kind of feature: (counter, item) -> its row's counts ──────
+
+def count_breakpoint(counter, item):
+    contig, pos, side, flank = item
+    span, bridge = counter.breakpoint(contig, pos, side)
+    window, window_tied = counter.window(contig, pos)
+    return {"span": span, "bridge": bridge, "window_reads": window, "window_reads_tied": window_tied,
+            "flank_depth": counter.flank_depth(flank)}
+
+
+def count_class(counter, loci):
+    span, with_reads = counter.class_span(loci)
+    return {"span": span, "loci_with_reads": with_reads}
+
+
+def count_empty_site(counter, item):
+    return counter.empty_site(*item)
+
+
+def count_contig(counter, item):
+    return counter.contig_own(*item)
+
+
+COUNT = {"breakpoints": count_breakpoint, "classes": count_class,
+         "empty sites": count_empty_site, "contigs": count_contig}
+
+# Set before the worker processes are forked, so they share the feature lists and the second-pass
+# index instead of each getting a copy; only (kind, start, end) is sent to a worker.
+_items = {}
+_counter = None
+
+
+def _open_bam(path):
+    """Each worker needs its own handle: a forked one would share its file position."""
+    _counter.bam = pysam.AlignmentFile(path)
+
+
+def _count_chunk(task):
+    """-> (one dict per item, lengths of the reads met in flanks), both in item order."""
+    kind, start, end = task
+    _counter.read_lengths = []
+    rows = [COUNT[kind](_counter, item) for item in _items[kind][start:end]]
+    return rows, _counter.read_lengths
+
+
+def count_all(kind, args, executor):
+    """Counts for every item of a kind, in input order, and the first MAX_LENGTHS read lengths."""
+    n, t0 = len(_items[kind]), time.time()
+    tasks = [(kind, i, min(i + args.chunk, n)) for i in range(0, n, args.chunk)]
+    rows, lengths = [], []
+    step = max(1, len(tasks) // 10)
+    for i, (r, ln) in enumerate((executor.map if executor else map)(_count_chunk, tasks), start=1):
+        rows += r
+        lengths += ln[:MAX_LENGTHS - len(lengths)]
+        if i % step == 0 or i == len(tasks):
+            print(f"{args.sample}: {kind} {len(rows)}/{n}, {(time.time() - t0) / 60:.1f} min",
+                  file=sys.stderr, flush=True)
+    return rows, lengths
+
+
 def main(argv=None):
+    global _counter, _items
     args = parse_args(argv)
+    if args.threads < 1 or args.chunk < 1:
+        sys.exit("--threads and --chunk must be at least 1")
+    if args.junction_loci and not args.out_classes:
+        sys.exit("--junction-loci needs --out-classes")
     bps = pd.read_csv(args.breakpoints, sep="\t")
     flanks = pd.read_csv(args.flanks, sep="\t", header=None, names=["contig", "start", "end", "bp_id"])
     flank_iv = {bp: list(zip(d["contig"], d["start"], d["end"])) for bp, d in flanks.groupby("bp_id")}
     es = pd.read_csv(args.empty_sites, sep="\t")
+    own = [(contig, list(zip(d["start"], d["end"])))
+           for contig, d in pd.read_csv(args.contigs, sep="\t", header=None,
+                                        names=["contig", "start", "end"]).groupby("contig", sort=False)]
+    classes = []
+    if args.junction_loci:
+        jl = pd.read_csv(args.junction_loci, sep="\t", dtype={"junction_class": str})
+        classes = [(cid, list(zip(d["contig"], d["pos"])))
+                   for cid, d in jl.groupby("junction_class", sort=False)]
 
-    bam = pysam.AlignmentFile(args.bam)
-    counter = Counter(bam, args)
+    _items = {
+        "breakpoints": [(r.contig, r.pos, r.side, flank_iv.get(r.bp_id, []))
+                        for r in bps.itertuples(index=False)],
+        "classes": [loci for _, loci in classes],
+        "empty sites": [(r.es_id, r.contig, r.shared_start, r.shared_end, r.junction_pos)
+                        for r in es.itertuples(index=False)],
+        "contigs": own}
+    del flanks, flank_iv
+    _counter = Counter(None, args)
 
-    rows = []
-    for r in bps.itertuples(index=False):
-        span, bridge = counter.breakpoint(r.contig, r.pos, r.side)
-        window, window_tied = counter.window(r.contig, r.pos)
-        rows.append({"sample": args.sample, "read_type": args.read_type, "bp_id": r.bp_id,
-                     "span": span, "bridge": bridge, "window_reads": window,
-                     "window_reads_tied": window_tied,
-                     "flank_depth": counter.flank_depth(flank_iv.get(r.bp_id, [])),
-                     "flank_bp": r.flank_bp})
-    out = pd.DataFrame(rows, columns=["sample", "read_type", "bp_id", "span", "bridge", "window_reads", "window_reads_tied",
-                                      "flank_depth", "flank_bp"])
-    lengths = counter.read_lengths
+    executor = None
+    if args.threads > 1:
+        # an executor, not multiprocessing.Pool: when a worker is killed (out of memory) it raises
+        # BrokenProcessPool, where a Pool would wait for the lost chunk until the job's time limit
+        executor = ProcessPoolExecutor(args.threads, mp_context=multiprocessing.get_context("fork"),
+                                       initializer=_open_bam, initargs=(args.bam,))
+    else:
+        _open_bam(args.bam)
+    try:
+        write_tables(args, bps, classes, es, own, executor)
+    except BaseException:
+        if executor:
+            executor.shutdown(wait=False, cancel_futures=True)
+        raise
+    if executor:
+        executor.shutdown()
+
+
+def write_tables(args, bps, classes, es, own, executor):
+    head = {"sample": args.sample, "read_type": args.read_type}
+    counts, lengths = count_all("breakpoints", args, executor)
+    out = pd.DataFrame([{**head, "bp_id": r.bp_id, **c, "flank_bp": r.flank_bp}
+                        for r, c in zip(bps.itertuples(index=False), counts)],
+                       columns=["sample", "read_type", "bp_id", "span", "bridge", "window_reads",
+                                "window_reads_tied", "flank_depth", "flank_bp"])
     out["mean_read_len"] = round(sum(lengths) / len(lengths), 1) if lengths else float("nan")
     out["overhang"] = args.overhang
     out.to_csv(args.out_breakpoints, sep="\t", index=False, float_format="%.3f")
 
     if args.junction_loci:
-        if not args.out_classes:
-            sys.exit("--junction-loci needs --out-classes")
-        jl = pd.read_csv(args.junction_loci, sep="\t", dtype={"junction_class": str})
-        crow = []
-        for cid, d in jl.groupby("junction_class", sort=False):
-            span, with_reads = counter.class_span(list(zip(d["contig"], d["pos"])))
-            crow.append({"sample": args.sample, "junction_class": cid, "span": span,
-                         "loci_with_reads": with_reads})
-        pd.DataFrame(crow, columns=["sample", "junction_class", "span", "loci_with_reads"]).to_csv(
+        counts, _ = count_all("classes", args, executor)
+        pd.DataFrame([{"sample": args.sample, "junction_class": cid, **c}
+                      for (cid, _), c in zip(classes, counts)],
+                     columns=["sample", "junction_class", "span", "loci_with_reads"]).to_csv(
             args.out_classes, sep="\t", index=False)
 
-    erows = []
-    for r in es.itertuples(index=False):
-        ev = counter.empty_site(r.es_id, r.contig, r.shared_start, r.shared_end, r.junction_pos)
-        erows.append({"sample": args.sample, "read_type": args.read_type, "es_id": r.es_id, **ev})
-    pd.DataFrame(erows, columns=["sample", "read_type", "es_id", "empty_split", "empty_pairs",
-                                 "empty_remap", "empty"]).to_csv(
-        args.out_empty_sites, sep="\t", index=False)
+    counts, _ = count_all("empty sites", args, executor)
+    pd.DataFrame([{**head, "es_id": e, **c} for e, c in zip(es["es_id"], counts)],
+                 columns=["sample", "read_type", "es_id", "empty_split", "empty_pairs",
+                          "empty_remap", "empty"]).to_csv(args.out_empty_sites, sep="\t", index=False)
 
-    own = pd.read_csv(args.contigs, sep="\t", header=None, names=["contig", "start", "end"])
-    crows = []
-    for contig, d in own.groupby("contig", sort=False):
-        crows.append({"sample": args.sample, "read_type": args.read_type, "contig": contig,
-                      **counter.contig_own(contig, list(zip(d["start"], d["end"])))})
-    pd.DataFrame(crows, columns=["sample", "read_type", "contig", "own_bp", "reads", "depth", "breadth"]
+    counts, _ = count_all("contigs", args, executor)
+    pd.DataFrame([{**head, "contig": contig, **c} for (contig, _), c in zip(own, counts)],
+                 columns=["sample", "read_type", "contig", "own_bp", "reads", "depth", "breadth"]
                  ).to_csv(args.out_contigs, sep="\t", index=False, float_format="%.4f")
 
-    print(f"{args.sample}: {len(out)} breakpoints, {len(erows)} empty sites, {len(crows)} contigs, "
+    print(f"{args.sample}: {len(out)} breakpoints, {len(es)} empty sites, {len(own)} contigs, "
           f"mean read length {out['mean_read_len'].iloc[0] if len(out) else 'NA'}", file=sys.stderr)
 
 

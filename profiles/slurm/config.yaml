@@ -22,6 +22,7 @@ set-threads:
   diamond_annotate: 32
   align: 32           # 4 threads is far too slow for a full ONT/Illumina run
   index_strobealign: 16
+  count_features: 16  # on 1 CPU Aalborg West took 16 h (AAI9) and over 48 h (AAAS11)
 
 set-resources:
   cluster_orfs:
@@ -62,4 +63,5 @@ set-resources:
     runtime: 2880
   # deep samples (SBR deep: up to 2 x 23 GB gz, ~7x stage 2) make for long BAM scans
   count_features:
+    mem_mb: 32000      # 16 processes, each with its own BAM index; not measured at full size
     runtime: 2880

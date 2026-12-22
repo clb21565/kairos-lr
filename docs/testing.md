@@ -21,6 +21,8 @@ python -m pytest tests/
 - `tests/test_build_features.py` checks how breakpoints are refined: a reverse-strand partner,
   a segment that runs to the contig end, breakpoints merged across partners, empty-site
   sequences, and flanks that overlap another region.
+- `tests/test_count_threads.py` checks that `count_features.py --threads` writes the same bytes as
+  one process, and that a killed worker is an error rather than a hang.
 - `tests/test_call.py` checks the detection limit (Poisson threshold) and the in situ rules:
   - tier A vs B;
   - unresolved direction;

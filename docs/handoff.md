@@ -610,6 +610,20 @@ and `.tests/sim`), and put all four back. Then, before restarting the driver:
 --cleanup-metadata results/assess/AAAS11/AAAS11.{breakpoint,empty_site,contig,junction_class}_counts.tsv`
 and a `-n` dry run that must not list `count_features` for AAAS11.
 
+**`count_features.py` runs in parallel (2026-12-22).** `--threads N` (the rule's threads: 16 in the
+SLURM profile, `threads` elsewhere) hands chunks of breakpoints, classes, empty sites and contigs
+to N processes, each with its own BAM handle. The counting functions are unchanged and results go
+back in input order, so the tables are byte-identical to one process's: checked against the old
+script on every `.tests/sim` and `.tests/spikein` BAM and on 2,000 synthetic long-read breakpoints
+(25.3 s before, 13.6 s with 2 processes on 2 CPUs). `mean_read_len` depends on which 100,000 reads
+come first, so workers return their read lengths in order. A worker killed for memory raises
+`BrokenProcessPool` at once instead of hanging until the time limit. **Not yet timed on Aalborg
+West**: the speed-up there may be limited by reading `/projects`, or by single very deep contigs
+(one contig is one unit of work), and the profile's 32 G is a guess. Each feature still makes its
+own BAM lookups, so long reads are decoded many times over; one pass per contig is the next step
+if this is not enough. The rule changed, so Snakemake may want to recount finished samples: do a
+`-n` first, and use `--rerun-triggers mtime` to keep finished counts.
+
 **The full Aalborg West run finished (2026-12-20) and made in situ calls** (its call directory is
 `results/call_aalborg_w`, NOT `results/call`, which holds the SBR result), so a slice can now be
 checked at the level that matters: `slice_run.py call` runs `insitu.py` after `detect_state.py`

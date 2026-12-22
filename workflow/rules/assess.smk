@@ -187,11 +187,13 @@ rule count_features:
         junctions=lambda wc, input: f"--junctions {input.junctions}" if ASSESS["second_pass"] else "",
         classes=lambda wc, input, output: (f"--junction-loci {input.loci[0]} --out-classes {output.classes[0]}"
                                            if JCLASS else "")
+    threads: THREADS
     conda:
         "../envs/python.yaml"
     shell:
         "python {count_features}"
         " --bam {input.bam}"
+        " --threads {threads}"
         " --sample {wildcards.sample}"
         " --read-type {params.read_type}"
         " --breakpoints {input.breakpoints}"

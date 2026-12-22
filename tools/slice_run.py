@@ -290,6 +290,7 @@ def cmd_count(a):
         d = os.path.join(a.slice, "results", "assess", s)
         cmd = [a.python, os.path.join(REPO, "scripts", "count_features.py"),
                "--bam", os.path.join(d, f"{s}.bam"), "--sample", s, "--read-type", rt,
+               "--threads", str(a.threads),
                "--breakpoints", os.path.join(feat, "breakpoints.tsv"),
                "--flanks", os.path.join(feat, "flanks.bed"),
                "--empty-sites", os.path.join(feat, "empty_sites.tsv"),
@@ -563,6 +564,7 @@ def main(argv=None):
     c.add_argument("--configfile", action="append", default=[],
                    help="config overlays on config/config.yaml, in order (as given to snakemake)")
     c.add_argument("--sample", action="append")
+    c.add_argument("--threads", type=int, default=1, help="count_features.py processes")
     c.add_argument("--python", default=sys.executable, help="interpreter for count_features.py (needs pysam, mappy)")
     c.set_defaults(func=cmd_count)
 

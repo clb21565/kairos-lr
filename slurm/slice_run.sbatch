@@ -55,7 +55,8 @@ for step in $STEPS; do
         "$TOOLPY" "$REPO/tools/slice_run.py" make --catalogue-name "$CATALOGUE_NAME" --samples "$SAMPLES" \
             "${ARGS[@]}" --random-unique "${RANDOM_UNIQUE:-0}" --random-shared "${RANDOM_SHARED:-0}" \
             --pad "${PAD:-5000}" --threads "$THREADS" --out "$OUT" ;;
-    count)  "$TOOLPY" "$REPO/tools/slice_run.py" count --slice "$OUT" "${CFG[@]}" --python "$SCRIPTPY" ;;
+    count)  "$TOOLPY" "$REPO/tools/slice_run.py" count --slice "$OUT" "${CFG[@]}" --python "$SCRIPTPY" \
+            --threads "$THREADS" ;;
     verify) "$TOOLPY" "$REPO/tools/slice_run.py" verify --slice "$OUT" ;;
     call)   "$TOOLPY" "$REPO/tools/slice_run.py" call --slice "$OUT" "${CFG[@]}" --python "$SCRIPTPY" ;;
     verify-calls) "$TOOLPY" "$REPO/tools/slice_run.py" verify-calls --slice "$OUT" "${CFG[@]}" ;;
