@@ -1159,3 +1159,8 @@ is that `CAT` sets `--classes`, `--breakpoints` and `--fasta` from one prefix
 it on a second id when the logs are next in front of you.
 
 Report page (owner-only): https://claude.ai/artifact/5943o7YKLQAKQWbGMVkzvo
+As of 2026-12-28 that page carries METHOD AND STATUS ONLY: the author asked for the withdrawn
+results to be taken out of it, since they are confusing and wrong until the re-run. It quotes
+no number from the 2026-12-16 run, and points here for all of them. THIS FILE IS THE RECORD OF
+THE WITHDRAWN ANALYSIS -- do not assume the page still holds it. Earlier versions of the page,
+which did, are in its version history.
