@@ -877,8 +877,9 @@ The report was run `COMPARTMENT=ML`, so only reactor rows were counted. The INF 
 | DEEP_2020-04-03_INF_10 | 274.8 M | 14 | 2 |
 
 **7 junction reads in the influent against 5 in the reactor**, starting earlier, and relative
-to its own host flank the influent rate is higher: 4/25 = 0.16 and 2/17 = 0.12 against ML's
-late 5/62 = 0.08. They concentrate in the hospital-sewage-blend samples, which is the study's
+to its own host flank the influent rate is higher: ~~4/25 = 0.16 and 2/17 = 0.12~~ **4/24 = 0.17 and 2/14 = 0.14**
+(corrected 2026-12-28: 25 and 17 match no column in the table above it; the tabled flank counts
+are what the k-mer pass produced) against ML's late 5/62 = 0.08. They concentrate in the hospital-sewage-blend samples, which is the study's
 experimental manipulation.
 
 That is the signature of **import with the feed, not transfer inside the reactor** — this file's
@@ -901,8 +902,13 @@ was, not weaker.**
   by chance.
 
 The INF series is free to look at — counting is keyed per sample and already done, so only the
-report rebuilds (seconds). Use a different `OUT` or it overwrites the ML `timecourse.txt`:
+report rebuilds (seconds). Use a different `OUT` or it overwrites the ML `timecourse.txt`.
+**The command below as first written does not work** (found in audit, 2026-12-28): `COUNTS` is
+`$OUT/counts` (class_timecourse.sh:63), so a fresh `OUT` has no counts, and the script rebuilds
+patterns, skips counting and exits 1 at the completeness guard (:200-208). Bring the counts:
 
+    mkdir -p results/class_timecourse_inf
+    cp -al results/class_timecourse/counts results/class_timecourse_inf/counts
     COMPARTMENT=INF EXCLUDE='SBR_2020-04-10_INF' OUT=results/class_timecourse_inf \
         REPORT=1 bash benchmarks/sbr_deep/class_timecourse.sh
 
@@ -1098,3 +1104,58 @@ asked for a `CAT` line in the logs that could not exist, and for `cut -f1 patter
 column 1 is the k-mer. Both wrong commands were run on 2026-12-28 and returned confident
 numbers (4339 distinct k-mers) that answered nothing. `class_timecourse.sh` now writes its
 catalogue and selection to the log and to `$OUT/provenance.<tag>.txt` (dd0b184).
+
+## 2026-12-28, an audit of the time-course write-up: three defects in the method itself
+
+A session with no hand in the experiment or the write-up checked the report page against the
+code, treating this file as unverified. It confirmed the parameters, the six outcome
+predicates, the flank placement, the sample timeline, the commits and the arithmetic. Three
+findings are about the method and survive the catalogue mistake. None is fixed in code.
+
+**1. `RANK=phylum TAXON=Myxococcota` cannot reach 151 of the 187 classes.** `host_consensus.py`
+writes ONE consensus rank per class, the deepest rank its candidates agree on (`consensus()`,
+:72-84; columns at :171-179) -- there are no per-rank columns. `select_classes`
+(class_timecourse.py:105) filters `ch[rank_col] == "phylum"` BEFORE matching the taxon
+(:110-114). Of the 187 (Polyangia 144, Myxococcota A 36, Polyangiales 7), *Polyangia* carries
+`consensus_rank == "class"` and *Polyangiales* `"order"`: neither passes the rank test. Only the
+36 at phylum rank are selectable. `class_timecourse.sh` documented this invocation as "the 187
+Myxococcota classes" until 103b99b, so the code and its header were both wrong.
+
+**This changes the re-run.** Pointing the series at `sbr_greedy` is necessary and not
+sufficient: with the same defaults it would follow ~36 of 187 and produce a second null about a
+second wrong set. The selection needs to match membership in a lineage at or below the named
+rank, not equality with it. That is the next code change here, ahead of re-counting.
+
+**2. The arrival test's denominator is 74, not 79.** `cmd_report` builds its universe as the
+classes with junction k-mers UNION every class appearing in a counts file
+(class_timecourse.py:287-291). The log says 80 classes built, 74 with junction k-mers, and the
+report says 79 -- so ~5 classes entered on flank reads alone. A class with no junction k-mer
+cannot produce a junction read, so it lands in "never seen at all" by construction: up to 5 of
+that bucket's 7 are an artefact, and the multiple-testing denominator should be 74. Worth a
+line in the report output naming how many classes carry junction k-mers.
+
+**3. The flank control is never tested for uniqueness.** `cmd_make` drops a k-mer only when it
+belongs to more than one (class, kind) pair (:166, :180); nothing tests a flank k-mer against
+the rest of the catalogue. Against this file's own catalogue profile (median 31-mer on 10
+contigs; median contig with 99.75% of its 31-mers elsewhere), a flank read may mean "some contig
+carrying this sequence was present" rather than "this host was". Every rate in the time-course
+analysis rests on it: 5/62, the 3.6 expected early reads, p ~ 0.03, 4/24, 1/14. The error
+direction is not obvious -- an inflated flank makes the host look better covered, which makes an
+absent junction look more like absence than it is, i.e. it flatters arrival calls.
+
+Smaller corrections the audit forced, applied above and on the report page: the influent rate
+denominators; the broken `COMPARTMENT=INF` command; `DEEP_2020-03-31_INF_hosp` is recorded in
+`runs.tsv` as "Reactor 0 10%_FEED (hospital; check)" and must not be described as neat hospital
+sewage; the read-length explanation for the deep libraries' lower per-10M flank rate is refuted
+by its own arithmetic (deep reads are LONGER, which would raise the per-read hit rate), so that
+difference is unexplained; the "four independent ways" the power ceiling was measured are three,
+since the lambda 22-of-24 and 18-of-24 figures are two readings of one computation; and those
+lambda figures come from the carrier-fraction model this file's unverified list says dies
+silently at shared junctions, which is what the mphA partner junctions are.
+
+The CHECK 1 conclusion stands, with one caveat: it rests on a single class id, and the argument
+is that `CAT` sets `--classes`, `--breakpoints` and `--fasta` from one prefix
+(class_timecourse.sh:158-160), so the class->contig mapping identifies the catalogue. Replicate
+it on a second id when the logs are next in front of you.
+
+Report page (owner-only): https://claude.ai/artifact/5943o7YKLQAKQWbGMVkzvo
