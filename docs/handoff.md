@@ -1038,3 +1038,63 @@ Incidental: `tests/test_get_hgt.py` needs `networkx`, which is in `.github/envs/
 - `.gitignore` has `*sh` and `*txt`: use `git add -f` for new shell scripts.
 - Other docs: `docs/testing.md` (test tiers 0–5), `docs/spikein.md` (planted-event benchmark),
   `benchmarks/sbr/README.md`.
+
+## 2026-12-28, CHECK 1 answered: the time course ran on the wrong catalogue
+
+The 2026-12-16 class time course was built on `results/detect/sbr_derep`, the driver's default
+— not on `sbr_greedy`, where `host_consensus` placed the 187 Myxococcota classes the deck
+reports. **The class ids in `results/class_timecourse/` are not the deck's class ids.**
+
+Proven by contig identity, not by inference. `patterns.tsv` gives `JC0043729` three contigs:
+
+    12022_ZYTXN5029K   4681_SMAIH8416T   9906_NJJXB7326T
+
+Joining each catalogue's `junction_classes.tsv` to its `breakpoints.tsv` for that id returns
+those same three contigs for `sbr_derep`, and a single different contig,
+`30234_ETWDT7513P_HS`, for `sbr_greedy`. The id exists in both catalogues and names a
+different junction in each — which is why "79 classes rather than 187" was never diagnostic on
+its own, and why an id alone is not a reference to a junction unless the catalogue is named
+with it.
+
+`cmd_make`'s log line, recovered from `logs/class_tc_*.out`:
+
+    class_timecourse: 80 classes, 443 breakpoints, 74 classes with junction k-mers,
+    4338 distinct k-mers (k=31, >= 12 bp each side; 408 k-mers dropped for spanning classes)
+
+**What this costs, and what it does not.** The deck's 187 Myxococcota classes have never been
+tested across the series: the central mphA/Myxococcota question is open again, not answered in
+the negative. Everything stated about `JC0043729` — the arrival, the five late reads, CHECK 2's
+depth result, the influent-import reading of 2026-12-28 — is about a `sbr_derep` junction, and
+does not transfer to the greedy class of that name. The k-mer counting itself is sound: those
+numbers are real counts at real junctions, correctly attributed to the contigs in
+`patterns.tsv`. What is wrong is which junctions were chosen and what organisms they were
+believed to belong to.
+
+The wider SBR negative does **not** rest on this run. The power ceiling was reached four other
+independent ways on the deep data (elements in place at t0, libraries too shallow to establish
+absence); the time course was the fifth and the only one that is now withdrawn.
+
+**Still open: was the selection coherent at all?** `select_classes` logs how many ids it took
+from `class_hosts.min2.tsv` before `cmd_make` intersected them with the catalogue's class
+table. `grep -h 'classes selected' logs/class_tc_*.out | sort -u`:
+
+- **80 selected** → `class_hosts.min2.tsv` is itself a `sbr_derep` product. The series is then
+  a sound experiment about 80 genuinely Myxococcota-placed derep classes, simply not the
+  deck's, and its null is reportable once relabelled.
+- **187 selected** → greedy ids were looked up in the derep table and the 80 survivors are id
+  collisions. The junctions followed would then carry no host placement at all, and the whole
+  series is void rather than mislabelled.
+
+**The re-run.** `final_run.sh` step 4 rebuilds the junction-class host table on `sbr_greedy`
+for exactly this reason, and prints the array command pointed at it. The series has to be
+re-counted from scratch: `OUT` must be a new directory (`results/class_timecourse_greedy`), or
+the existing `patterns.tsv` is reused and the catalogue silently stays wrong — the
+"k-mers already built in $OUT, reusing them" branch is what makes a stale `OUT` dangerous.
+`CAT=results/detect/sbr_greedy` and `CLASS_HOSTS=` the rebuilt table must both be set.
+
+**Why it was not caught for twelve days.** Nothing in the run recorded its catalogue: `CAT` was
+a shell variable the script never printed, and the first attempt to settle this (2026-12-16)
+asked for a `CAT` line in the logs that could not exist, and for `cut -f1 patterns.tsv`, whose
+column 1 is the k-mer. Both wrong commands were run on 2026-12-28 and returned confident
+numbers (4339 distinct k-mers) that answered nothing. `class_timecourse.sh` now writes its
+catalogue and selection to the log and to `$OUT/provenance.<tag>.txt` (dd0b184).
