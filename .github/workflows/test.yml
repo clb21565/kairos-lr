@@ -31,11 +31,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-          cache: pip
       - name: install
         run: |
           python -m pip install --upgrade pip
-          pip install pandas numpy scipy networkx "pysam>=0.22" "mappy>=2.26" pytest pytest-cov
+          pip install pandas numpy scipy networkx "pysam>=0.22" "mappy>=2.26" \
+            pyyaml pytest pytest-cov
       - name: pytest
         run: |
           python -m pytest tests/ -q \
@@ -98,13 +98,14 @@ jobs:
   lint:
     name: ruff (advisory)
     runs-on: ubuntu-latest
-    # Advisory for now: the inherited scripts carry known style debt. Drop this line once
-    # `ruff check` is clean, so style regressions start failing the build.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install ruff
-      - run: ruff check scripts tools tests .tests --output-format=github
+      # Advisory: the inherited scripts carry known style debt, so findings are reported as
+      # annotations on the diff but do not fail the build -- a red mark nobody acts on only
+      # teaches you to ignore red marks. Drop the `|| true` once `ruff check` is clean, and
+      # style regressions start failing the build from then on.
+      - run: ruff check scripts tools tests .tests --output-format=github || true
