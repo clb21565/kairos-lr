@@ -322,7 +322,8 @@ reported as a transfer without the two checks below.
    ML sits at both 2020-03-20 and 2020-04-10, which is what makes the test survivable at all —
    but if JC0043729's 5 late reads are concentrated in `DEEP_2020-04-10_ML`, "appeared" means
    "was sequenced deeper". Read `junction_per_10M` per sample in `timecourse.tsv`, not the raw
-   counts.
+   counts. **CLOSED 2026-12-28: it is not a depth artefact** — and the influent rows the ML-only
+   report never counted say something worse. See "2026-12-28, JC0043729 read per sample" below.
 
 **What this means for the paper.** On present evidence the SBR series cannot demonstrate HGT
 *during* the sampled weeks: the elements are already in place at t0 and the libraries are too
@@ -819,6 +820,84 @@ in one place both branches use.
 **Not done here:** the three scripts still parse lineages in two places (`get_hgt-v2.py` and
 `insitu.py`). A shared `scripts/lineages.py` is the real fix; the cross-check test is the
 cheap guard until then.
+
+## 2026-12-28, JC0043729 read per sample: CHECK 2 closed, and the influent was never counted
+
+`timecourse.tsv`'s per-sample rows for JC0043729, read while the run of record was launching.
+Two findings: the arrival is **not** a sequencing-depth artefact, and the influent carries the
+junction earlier and at a higher rate than the reactor does, which the `COMPARTMENT=ML` report
+cannot see by construction.
+
+### CHECK 2 is closed: not depth
+
+Only **one** of the five late ML junction reads is in a deep library:
+
+| sample | reads searched | flank | junction |
+|---|---|---|---|
+| SBR_2020-03-31_ML | 35.7 M | 6 | 2 |
+| SBR_2020-04-07_ML | 45.8 M | 5 | 2 |
+| DEEP_2020-04-10_ML | 225.4 M | 14 | 1 |
+
+Four of the five come from ordinary libraries. The strongest single piece of absence evidence
+in the whole series is the deep library at t0: `DEEP_2020-03-20_ML`, **203.0 M reads searched,
+31 flank reads, 0 junction reads**. The table reproduces the recorded summary exactly: early
+flank 45, late flank 62, 5 junction reads in 3 of 11 ML samples.
+
+**A correction to how CHECK 2 was posed.** It said to read `junction_per_10M` rather than raw
+counts. That is not safe *across library types* here: the deep libraries give fewer hits per
+read for flank as well as junction (at 2020-04-10, flank 0.62 per 10M in the deep library
+against 1.75 per 10M in the regular one), so per-10M rates are not comparable between them —
+probably read length or prep, not biology, since exact 31-mer matching scales with read length.
+The flank control *is* comparable, because flank and junction come from the same reads: within
+the deep library the ratio is 1/14 = 0.07 against the pooled late 5/62 = 0.08. Consistent.
+**Normalise by flank, not by library size.**
+
+### The influent carries the junction, earlier, and richer
+
+The report was run `COMPARTMENT=ML`, so only reactor rows were counted. The INF rows:
+
+| sample | reads searched | flank | junction |
+|---|---|---|---|
+| SBR_2020-03-22_INF | 36.0 M | 0 | 1 | <- 9 days before the first ML read
+| DEEP_2020-03-31_INF_10 | 803.8 M | 24 | 4 | <- 10% hospital feed, the day of the first ML reads
+| DEEP_2020-04-03_INF_10 | 274.8 M | 14 | 2 |
+
+**7 junction reads in the influent against 5 in the reactor**, starting earlier, and relative
+to its own host flank the influent rate is higher: 4/25 = 0.16 and 2/17 = 0.12 against ML's
+late 5/62 = 0.08. They concentrate in the hospital-sewage-blend samples, which is the study's
+experimental manipulation.
+
+That is the signature of **import with the feed, not transfer inside the reactor** — this file's
+own rule for reading the time course (an element whose junction arrives from outside is
+immigration). JC0043729 was the single candidate holding the null open; it now has a positive
+alternative explanation rather than merely insufficient power. **The SBR null is firmer than it
+was, not weaker.**
+
+### What would settle it, and what this does not establish
+
+- **Per-locus counts.** The counts are summed over a class's loci, so the INF hits and the ML
+  hits may be at different loci of the same class. This is the one check that would settle
+  import against transfer, and it has not been done.
+- The 2020-03-22 INF read has `flank 0` — no host sequence seen in that sample at all — so it
+  carries little on its own. The weight is on the two deep INF samples.
+- **Conditional on CHECK 1**, still unanswered: if the 79 classes were built on `sbr_derep`
+  rather than `sbr_greedy`, JC0043729 may not be one of the deck's Myxococcota classes and none
+  of this is about the right element.
+- The multiple-testing point is unchanged: about 2 hits this good are expected from 79 classes
+  by chance.
+
+The INF series is free to look at — counting is keyed per sample and already done, so only the
+report rebuilds (seconds). Use a different `OUT` or it overwrites the ML `timecourse.txt`:
+
+    COMPARTMENT=INF EXCLUDE='SBR_2020-04-10_INF' OUT=results/class_timecourse_inf \
+        REPORT=1 bash benchmarks/sbr_deep/class_timecourse.sh
+
+**The design point this makes.** The SBR series needs INF as a *prior compartment* — the thing
+an element must not have been seen in — and `COMPARTMENT=ML` discards exactly that evidence.
+That is the same argument as `call.order_by: compartment`, which the Aalborg West run already
+does the right way round. It strengthens the publishable negative: the transfers the design was
+meant to catch were not only too shallow to see, the compartment they would arrive from was
+sampled and shows the element coming in.
 
 ## 2026-12-28, an independent review of insitu.py: #5 and #6 confirmed, and both are worse
 
