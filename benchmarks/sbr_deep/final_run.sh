@@ -128,6 +128,13 @@ fi
 
 # A run of record is worth nothing if nobody can say which code produced it. Written before
 # anything runs, so a job that dies halfway still says what it was.
+# the driver (slurm/kairos_driver.sbatch) reads WORKDIR/config.yaml when it exists and
+# config/config.yaml otherwise, then layers EXTRA_CONFIG on top. Resolve it the same way, so
+# provenance records the layer the run is actually built on.
+BASE_CONF="${WORKDIR:-$REPO}/config.yaml"
+[ -f "$BASE_CONF" ] || BASE_CONF="$REPO/config/config.yaml"
+[ -s "$BASE_CONF" ] || die "no base config at $BASE_CONF"
+
 mkdir -p "$CALLDIR" "$REPORT"
 {
     echo "run:        $(date -Is)"
@@ -138,11 +145,18 @@ mkdir -p "$CALLDIR" "$REPORT"
     echo "branch:     $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '-')"
     echo "tracking:   $(git status -sb 2>/dev/null | head -1)"
     echo "catalogue:  $CATALOGUE ($(grep -c '^>' "$CATALOGUE") contigs)"
-    echo "config:     $CONF (+ $CONF_STRICT for the strict call)"
+    echo "config:     $BASE_CONF (base) + $CONF (+ $CONF_STRICT for the strict call)"
     echo "issues:     #5, #6 ${ISSUES_FIXED:+declared fixed}${ISSUES_FIXED:-NOT fixed at run time}"
     echo
-    echo "── uncommitted changes ──"
-    git status --porcelain 2>/dev/null || true
+    echo "── modified tracked files (these change the code; none expected) ──"
+    git status --porcelain --untracked-files=no 2>/dev/null || true
+    echo
+    echo "── untracked files (run artefacts; listed, not a blocker) ──"
+    git status --porcelain --untracked-files=normal 2>/dev/null | grep '^??' || echo "  none"
+    echo
+    echo "── $BASE_CONF (base layer: the driver reads WORKDIR/config.yaml when it exists,"
+    echo "   else config/config.yaml; it is NOT necessarily tracked, hence this copy) ──"
+    cat "$BASE_CONF"
     echo
     echo "── $CONF ──"
     cat "$CONF"
@@ -151,9 +165,16 @@ mkdir -p "$CALLDIR" "$REPORT"
     cat "$CONF_STRICT"
 } > "$REPORT/provenance.txt"
 echo "provenance: $REPORT/provenance.txt"
-if [ -n "$(git status --porcelain 2>/dev/null)" ] && [ -z "${ALLOW_DIRTY:-}" ]; then
-    die "the working tree has uncommitted changes, so the commit above does not describe this
-  run. Commit them, or set ALLOW_DIRTY=1 if they are deliberately uncommitted."
+# Only TRACKED modifications are a problem: they mean the recorded commit does not describe
+# the code that ran. Untracked files are run artefacts -- logs, results, out_dir/, a workdir
+# config.yaml -- and a working HPC checkout always has them. Blocking on those (as this did
+# on 2026-12-28) is a false alarm that teaches people to pass ALLOW_DIRTY by reflex, which
+# would then hide a real tracked edit.
+if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ] && [ -z "${ALLOW_DIRTY:-}" ]; then
+    die "tracked files are modified, so commit $(git rev-parse --short HEAD) does not describe
+  the code this would run:
+$(git status --porcelain --untracked-files=no)
+  Commit them, or set ALLOW_DIRTY=1 if they are deliberately uncommitted."
 fi
 
 eval "$(conda shell.bash hook)"
