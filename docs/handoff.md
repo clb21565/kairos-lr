@@ -1164,3 +1164,74 @@ results to be taken out of it, since they are confusing and wrong until the re-r
 no number from the 2026-12-16 run, and points here for all of them. THIS FILE IS THE RECORD OF
 THE WITHDRAWN ANALYSIS -- do not assume the page still holds it. Earlier versions of the page,
 which did, are in its version history.
+
+## 2026-12-28, where to pick this up
+
+State at the end of the day. The **run of record is submitted** (`final_run.sh`, after the two
+preflight fixes); nothing below should start until it has finished, because step 4 writes the
+host table the time course needs. Check it with `squeue -u $USER`, `tail -f sbr_final_<job>.out`,
+and read the base-config section of `results/call_deep_final/report/provenance.txt` once it
+starts -- the driver's base layer is an untracked workdir `config.yaml`.
+
+**Do not `git pull` in that checkout while the driver runs.** Bash reads a running script by
+byte offset and `final_run.sh`'s header has changed since it was submitted. Pull when it is done.
+
+### The work, in order
+
+1. **Re-run the class time course properly.** This is the experiment the 2026-12-16 run was
+   supposed to be, and its results are withdrawn, so there is currently NO time-course result.
+   The full runbook, with every output file and how to read a positive, is
+   `benchmarks/sbr_deep/README.md`, "The intended experiment, start to finish". The three
+   commands, for orientation:
+
+       DET=results/detect/sbr_greedy
+       HOSTS=results/call_deep_final/report/class_hosts.sbr_greedy.min2.tsv
+
+       python tools/lineage_classes.py --class-hosts $HOSTS \
+           --taxonomy $DET.assignRes2.tsv --within Myxococcota --min-assigned 2 \
+           --out myxococcota.greedy.ids
+
+       CAT=$DET IDS=myxococcota.greedy.ids OUT=results/class_timecourse_myxo \
+       EXCLUDE='SBR_2020-04-10_INF' sbatch --array=1-23 benchmarks/sbr_deep/class_timecourse.sh
+
+       CAT=$DET IDS=myxococcota.greedy.ids OUT=results/class_timecourse_myxo \
+       EXCLUDE='SBR_2020-04-10_INF' REPORT=1 bash benchmarks/sbr_deep/class_timecourse.sh
+
+   **Use `IDS=`, never `RANK`/`TAXON`** -- the rank filter is the defect that reaches only ~36
+   of the 187 classes. **Check the rank breakdown `lineage_classes.py` prints before counting**:
+   it should total about 187 (Polyangia 144, Myxococcota A 36, Polyangiales 7). It is the
+   cheapest moment to catch a wrong host table or catalogue, and the 2026-12-16 run is what
+   happens when that check is skipped. `OUT` must be a new directory or stale k-mers are reused.
+   Then report INF as well as ML (README), because import with the feed is the live alternative
+   to transfer in the reactor.
+
+2. **Fix `select_classes`** so `--rank`/`--taxon` means membership rather than rank equality,
+   and `class_timecourse.sh`'s defaults stop being a trap. `tools/lineage_classes.py` is the
+   working selection and the reference behaviour; folding it in is the tidy version, not a
+   blocker for step 1.
+
+3. **`insitu.py`, issues #5 and #6.** Both confirmed and both worse than the tracker said. Two
+   decisions are needed from the author before the code is written: whether an unresolved
+   event takes the weaker side's tier or reports both sides as new columns, and what
+   `--host-relation` is scoped to, given that `amb` misses the donor-species case. See "an
+   independent review of insitu.py". Re-deriving afterwards is `--forcerun insitu`, minutes.
+
+4. **The two method limits**, neither fixed and both affecting any time-course result: the
+   flank control is never tested for catalogue-wide uniqueness, and the report's class universe
+   admits classes with no junction k-mers. See "an audit of the time-course write-up".
+
+5. **Long-read Aalborg West** remains the active scientific thread: `tools/region_genes.py` has
+   still not been run on BioCloud over the PROKKA output in `regions/`, and the 51 directed
+   tier A events have not been read one at a time with `event_cards.py`.
+
+### What is true about SBR right now, in one paragraph
+
+The series cannot demonstrate HGT during the sampled weeks: on the deep data the elements are
+already in place at t0 and the libraries are too shallow to establish absence, measured on the
+mphA partner junctions directly (lambda 0.37-1.55 at 22 of 24 against the ~4.7 a confident
+absence needs -- with the caveat that this file's unverified list flags the carrier-fraction
+model at shared junctions). That is the publishable negative about the study design, and the
+argument for long reads. The mphA/Myxococcota question itself is OPEN: it has never been tested
+on the right classes. Nothing from the 2026-12-16 time course belongs in a deck, a talk or a
+draft -- the report page at https://claude.ai/artifact/5943o7YKLQAKQWbGMVkzvo now carries method
+and status only, and the withdrawn numbers stay in this file with their corrections.
