@@ -69,7 +69,11 @@ array job, and it is the one piece of SBR compute that genuinely has to be redon
 2026-12-16 series reported 79 classes where the deck has 187 and may have been built on
 `sbr_derep` rather than `sbr_greedy`. Step 4 rebuilds the host table on the right catalogue and
 prints the submission. And it does not fix issues #5 and #6, which touch exactly what this
-config turns on; it warns, because running before they are fixed means running twice.
+config turns on; it warns, but running first is the right order — `rule insitu` consumes only
+detect/assess outputs, so fixing `scripts/insitu.py` later costs one `--forcerun insitu` of a
+few minutes, not another pass over the reads. Until that happens, do not quote unresolved
+tier-A counts from the run (directed ones are unaffected): both issues are worse than the
+tracker says, recorded in `docs/handoff.md` under the 2026-12-28 review.
 
 This run will not change a conclusion. The SBR result is a negative established five
 independent ways, and no catalogue or counting rule reaches the power it would take to

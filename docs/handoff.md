@@ -124,11 +124,13 @@ paper in Q1 2027, (3) in parallel, scale to the plant-wide catalogue.
   alone. An event whose `segment_1` was `undetermined` upstream and whose `segment_2` was
   `absent` is reported tier B, although the other orientation is tier A. Directed events are
   unaffected (a directed call already wins, and its orientation is set by the donor's prior
-  presence), and the error can only lower a tier, **so the Aalborg West 102 are all genuine
-  tier A**; what may be undercounted is how many of the 18,294 tier B events are really A.
-  51 of the 102 are unresolved, so this is live in that run. Suggested fix in the issue: pick
-  the orientation with the stronger prior state (absent > partial > undetermined >
-  not_observed), since an unresolved event's recipient/donor labels carry no directional claim.
+  presence). ~~The error can only lower a tier, **so the Aalborg West 102 are all genuine
+  tier A**; what may be undercounted is how many of the 18,294 tier B events are really A.~~
+  ~~Suggested fix: pick the orientation with the stronger prior state (absent > partial >
+  undetermined > not_observed), since an unresolved event's labels carry no directional claim.~~
+  **Both struck 2026-12-28** — the error goes both ways and the suggested fix would have made
+  it worse. See "2026-12-28, an independent review of insitu.py" below. 51 of the 102 are
+  unresolved, so this is live in that run.
 - **A resolved ambiguous host can stop being discordant with the donor**
   ([#6](https://github.com/clb21565/kairos-lr/issues/6), found 2026-12-22). The lineage filter
   runs before `--ambiguous-host` and compares *contigs*; when resolve then names the host at a
@@ -817,6 +819,119 @@ in one place both branches use.
 **Not done here:** the three scripts still parse lineages in two places (`get_hgt-v2.py` and
 `insitu.py`). A shared `scripts/lineages.py` is the real fix; the cross-check test is the
 cheap guard until then.
+
+## 2026-12-28, an independent review of insitu.py: #5 and #6 confirmed, and both are worse
+
+Before launching the SBR run of record (`benchmarks/sbr_deep/final_run.sh`), a fresh agent with
+no prior context was given `scripts/insitu.py`, the repro environment and four neutral questions
+— what decides the tier of a both-unresolved event, in which direction the error goes, what the
+discordance claim rests on after `--ambiguous-host resolve`, and whether the planned run has to
+wait. It was told not to treat this file or the issue tracker as established. Every code claim
+below was then checked against the source by hand; the empirical repros are the agent's.
+
+**Nothing here is fixed in code.** This section is the review's record, not a change log.
+
+### 1. #5 is confirmed, and the direction claim in "Open issues" above was wrong
+
+`call_group` (`scripts/insitu.py:329`) tries the orientations in the fixed order
+`((segment_1, segment_2), (segment_2, segment_1))` and drops the second when both are
+unresolved (`:345-347`). Swapping the two columns of `event_segments.tsv`, with identical state
+data, flips the reported tier — and with it `recipient_contig`, `recipient_segment`,
+`recipient_reads`, `prev_lam`, `prev_p_miss` and `persistence`. It is not only a tier bug: it
+decides which contig the row names as the host.
+
+What was wrong here before: "the error can only lower a tier, so the Aalborg West 102 are all
+genuine tier A". That holds only if `tier` is read as a statement about the *named*
+`recipient_segment`, and that reading contradicts `unresolved`, which says the labels carry no
+directional claim. Read as an event-level claim — which is what "102 tier A in situ events"
+means in a paper — tier A requires that **whichever** side received the element was confidently
+absent beforehand. The review produced an unresolved event reported tier A whose other possible
+recipient was `partial` upstream, i.e. carried earlier evidence, the strongest reason not to
+call tier A, hidden entirely by column order:
+
+```
+UNRESOLVED, one side absent / other side partial at t1:
+  segment_1=S1 -> unresolved A S1 absent
+  segment_1=S2 -> unresolved B S2 partial
+```
+
+So it inflates as well as deflates, and the count is **not invariant under a relabelling of the
+input**, which disqualifies it as a published number whichever reading is preferred.
+
+Directed events are unaffected, and structurally so, not by luck: orientation 1 being directed
+needs `segment_2` present in a prior compartment before `t` (`:335-338`), while orientation 2
+reaching the same `t` needs `recipient_new(segment_2)`, which returns `None` exactly then
+(`:312-313`). At most one orientation can be directed, and the `rows[key]["direction"] ==
+"directed"` guard at `:348` is defensive dead code. **Directed tier-A counts are sound.**
+
+### 2. The fix suggested in #5 is backwards
+
+"Pick the orientation with the stronger prior state" maximises reported tier A on precisely the
+events whose direction is unknown. The defensible rule for an unresolved event is the **weaker**
+side, or reporting both sides and leaving the tier to the reader. There is no `donor_prev_state`
+column today (`:389`, `:480` carry one `prev_state`), so the discarded side is not in the output
+at all. Posted as a correction on the issue, so the wrong fix is not implemented later from the
+issue text.
+
+### 3. #6 is confirmed, and `amb` is scoped too narrowly to fix it as the issue proposes
+
+`recipient_host_relation` is computed at `:588-590` and read nowhere in the pipeline except a
+display table in `tools/insitu_summary.py:93`. The only filter is consensus depth:
+
+```python
+need = RANKS.index(args.host_min_rank) + 1
+drop = amb & (pd.Series(depth, index=out.index) < need)
+```
+
+Beyond the issue: `amb` is `repeat | recipient_junction_discordant > 0` (`:568-570`), but the
+resolve block computes `recipient_host_*` for **every** row. So under the run of record's own
+settings (`lineage_filter: sequence`, `ambiguous_host: resolve`, `host_min_rank: p`): a
+recipient contig with no GTDB assignment gives `lineage_relation unresolved`, the sequence gate
+keeps it, and if the only named candidate host for its junction is the donor's own species the
+event is reported at **tier A with `recipient_host_relation: same`** — an in situ HGT event
+whose resolved host is the donor's species — while the script prints `ambiguous host: 0 events
+have a shared recipient junction`. A `--host-relation` flag scoped to `amb`, as #6 proposes,
+misses this class entirely; scoped to all events it would drop every unclassified recipient,
+undoing what `lineage_filter: sequence` exists for. The scoping is the open design question.
+
+Also noted: there are no `donor_host_*` columns, so symmetric ambiguity on the donor side is
+not measured at all.
+
+### 4. The run did not have to wait, and `final_run.sh` said otherwise
+
+`rule insitu` (`workflow/rules/call.smk:49-66`) consumes only `states.tsv`, `segments.tsv`,
+`event_segments.tsv`, the taxonomy table, the junction tables and detect's FASTA — all outputs
+of detect/assess, none of them touched by editing `scripts/insitu.py`. Alignment and junction
+counting over the 36 Gbp deep libraries do **not** repeat for either defect: re-deriving the
+event table is one Python process over tables already on disk. "Running before they are fixed
+means running twice" (final_run.sh header, benchmarks/sbr_deep/README.md) was true only of a
+minutes-long leaf rule, and is corrected there.
+
+Recoverability from what the run writes, if the fixes land after it:
+
+| defect | recoverable from `insitu_events.tsv`? |
+|---|---|
+| #5 | **No.** Only the arbitrarily chosen side's `prev_state` is written. Recoverable from `states.tsv` in the same call dir, but only by reimplementing the state-combining rule outside the script. |
+| #6 | **Yes.** `recipient_host_relation` is written for every row: `same` is a false positive and can be dropped; `discordant` is sound; `unresolved` is a weakened claim to report as a caveat. Do *not* reduce this to "keep only discordant" — that discards the unclassified recipients the sequence gate exists to rescue. |
+| §3's wider class | **Yes**, same columns, written regardless of `amb`. |
+
+### What this review did NOT establish
+
+- **Whether the Aalborg West 102 actually inflate.** The repros are constructed cases; the real
+  data is on BioCloud and was not read. The honest status of that number is now *unverified in
+  both directions*, not "all genuine". Re-run `rule insitu` after the fix and compare, rather
+  than arguing it either way.
+- Any claim about the SBR result itself. Nothing here touches the power arithmetic or the null.
+
+### To decide, before the fixes are written
+
+1. #5: weaker side, or both sides' `prev_state` as new columns with the tier left alone? (New
+   columns mean `docs/features.md`.)
+2. #6: what is `--host-relation` scoped to, given §3 — all events, or amb plus the `same` case?
+3. Whether `donor_host_*` columns are worth it, or whether the donor side stays unmeasured.
+
+Incidental: `tests/test_get_hgt.py` needs `networkx`, which is in `.github/envs/ci.yml` and
+`workflow/envs/python.yaml` but not `environment.yml`, so it errors in the launcher venv.
 
 ## Working on the code
 

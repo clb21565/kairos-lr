@@ -31,8 +31,21 @@
 #   #5  an unresolved event's tier comes from segment_1 alone (can only lower a tier)
 #   #6  a resolved ambiguous host can stop being discordant with the donor (keeps an event
 #       that should go) -- live for every event this config resolves
-# Neither is fixed in code. Running before they are means running twice. The script warns and
-# continues; set ISSUES_FIXED=1 to silence the warning once they are.
+# Neither is fixed in code. Running before they are is FINE, and is the recommended order:
+# `rule insitu` consumes only detect/assess outputs (workflow/rules/call.smk:49-66), so a fix to
+# scripts/insitu.py invalidates that one leaf rule and nothing else -- the alignment and junction
+# counting over the 36 Gbp libraries do not repeat. Re-deriving the event tables afterwards is
+#     EXTRA_CONFIG=benchmarks/sbr_deep/config_final.yaml snakemake -s Snakefile \
+#         --profile profiles/slurm --forcerun insitu
+# and the same with config_final_strict.yaml layered: minutes, not hours. Launch, then fix.
+# The script warns and continues; set ISSUES_FIXED=1 to silence the warning.
+#
+# Reviewed independently 2026-12-28 and both are worse than the tracker says -- #5 goes in BOTH
+# tier directions and its suggested fix is backwards, and #6's proposed flag is scoped too
+# narrowly to catch the case this config can produce (a resolved host that IS the donor's
+# species). docs/handoff.md, "an independent review of insitu.py". Until insitu.py is fixed and
+# that one rule re-run, do not quote unresolved tier-A counts from this run; directed ones are
+# unaffected.
 #
 # CHECK 1, the one real re-run. The 2026-12-16 class time course reported 79 classes where the
 # deck has 187, which is consistent with it having been built on results/detect/sbr_derep while
@@ -106,9 +119,10 @@ done < "$SAMPLES"
 
 if [ -z "${ISSUES_FIXED:-}" ]; then
     cat >&2 <<'WARN'
-  WARNING: issues #5 and #6 are not fixed in code, and both touch what this run turns on
-  (#6 applies to every event ambiguous_host: resolve keeps). This run will have to be
-  repeated after they are fixed. Set ISSUES_FIXED=1 to silence this.
+  WARNING: issues #5 and #6 are not fixed in code, and both touch what this run turns on.
+  This is NOT a reason to stop: only `rule insitu` is re-run afterwards (minutes), not
+  detect or assess. But until that happens, do not quote unresolved tier-A counts from this
+  run -- see docs/handoff.md, the 2026-12-28 review. Set ISSUES_FIXED=1 to silence this.
 WARN
 fi
 
