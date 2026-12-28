@@ -53,8 +53,12 @@
 # class IDs are not the deck's and the null is about the wrong classes. Step 4 rebuilds the
 # host table on sbr_greedy so the series can be re-run on the catalogue it belongs to. Settle
 # the old run first, it is two lines on a login node:
-#   cut -f1 results/class_timecourse/patterns.tsv | sort -u | wc -l
-#   grep -h '^CAT' class_tc_*.out | sort -u
+#   awk -F'\t' 'NR>1 && $3=="junction"{print $2}' results/class_timecourse/patterns.tsv \
+#       | sort -u | wc -l
+#   grep -h -E 'class_timecourse: |not in --fasta|already built' logs/class_tc_*.out | sort -u
+#
+# (An earlier version of this header gave `cut -f1 patterns.tsv` and `grep '^CAT'`. Both are
+# wrong: column 1 is the k-mer, not the class, and CAT is never echoed. See docs/handoff.md.)
 #
 # CHECK 2. JC0043729's 5 late reads: time, or depth? The deep ML libraries are ~36 Gbp against
 # ~5 Gbp for the regular ones, and deep ML sits at both ends of the window. Read

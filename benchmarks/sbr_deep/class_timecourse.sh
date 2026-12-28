@@ -139,6 +139,13 @@ for s in $EXCLUDE; do
 done
 
 # ── the k-mers ───────────────────────────────────────────────────────────────
+# Which catalogue the classes came from is the one thing a later reader needs and the logs did
+# not have: the 2026-12-16 series could not be attributed to a catalogue after the fact. Write
+# it both to the log and beside the results, where it outlives the job output.
+printf 'CAT=%s\nCLASS_HOSTS=%s\nTAXON=%s\nRANK=%s\nIDS=%s\nCOMPARTMENT=%s\nEXCLUDE=%s\n' \
+    "$CAT" "$CLASS_HOSTS" "$TAXON" "$RANK" "${IDS:-}" "$COMPARTMENT" "${EXCLUDE:-}" \
+    | tee "$OUT/provenance.$TAG.txt"
+
 if [ -n "$IDS" ]; then
     SELECT=(--ids "$IDS")
 else

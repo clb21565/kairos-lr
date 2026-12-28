@@ -316,8 +316,22 @@ reported as a transfer without the two checks below.
    Myxococcota classes were placed by `host_consensus` on the **greedy** catalogue
    (`sbr_greedy`). 79 classes rather than 187 is consistent with the run having been built on
    the mmseqs-dereplicated catalogue instead, in which case these class IDs are not the deck's.
-   `cut -f1 results/class_timecourse/patterns.tsv | sort -u | wc -l` and the `CAT` line in
-   `class_tc_*.out`.
+   ~~`cut -f1 results/class_timecourse/patterns.tsv | sort -u | wc -l` and the `CAT` line in
+   `class_tc_*.out`.~~ **Both wrong, corrected 2026-12-28 after they were run.** Column 1 of
+   `patterns.tsv` is `kmer`, not `junction_class` (`tools/class_timecourse.py:186`), so that
+   count is distinct k-mers and says nothing about classes — it returned 4339. And
+   `class_timecourse.sh` never echoes `CAT`: it is a shell variable (line 51) printed nowhere,
+   so there is no `CAT` line in any log. The checks that do answer it:
+
+       awk -F'\t' 'NR>1 && $3=="junction"{print $2}' results/class_timecourse/patterns.tsv \
+           | sort -u | wc -l
+       grep -h -E 'class_timecourse: |not in --fasta|already built' logs/class_tc_*.out | sort -u
+
+   The second is `cmd_make`'s stderr — `N classes, M breakpoints, …` — and a catalogue mismatch
+   also surfaces there as `contigs not in --fasta`. If both are ambiguous, compare the contigs
+   `patterns.tsv` gives for `JC0043729` against the contigs each catalogue's
+   `junction_classes.tsv` + `breakpoints.tsv` give for that id: the same class id can exist in
+   both catalogues and name different junctions.
 2. *Time, or depth?* The deep ML libraries are ~36 Gbp against ~5 Gbp for the regular ones. Deep
    ML sits at both 2020-03-20 and 2020-04-10, which is what makes the test survivable at all —
    but if JC0043729's 5 late reads are concentrated in `DEEP_2020-04-10_ML`, "appeared" means
