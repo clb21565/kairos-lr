@@ -61,7 +61,7 @@ if [ "${1:-}" = "--submit" ]; then
     exec sbatch "$0" "${@:2}"
 fi
 DRY=""
-[ "${1:-}" = "--dry-run" ] && DRY=1
+if [ "${1:-}" = "--dry-run" ]; then DRY=1; fi
 
 REPO=${SLURM_SUBMIT_DIR:-$(pwd)}
 cd "$REPO"
@@ -221,7 +221,7 @@ else
 fi
 
 say "done"
-[ -n "$failed" ] && echo "reports that failed:$failed" >&2
+if [ -n "$failed" ]; then echo "reports that failed:$failed" >&2; fi
 cat <<EOF
 
 results    $CALLDIR   (pool + resolve + sequence, the run of record)
