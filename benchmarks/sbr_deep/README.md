@@ -44,6 +44,37 @@ Outputs go to `results/call_deep` (config `call_dir`), so stage 2's `results/cal
 No planted reads: every call is native. The 4 planted contigs remain in the catalogue so detect
 is reused; ignore events touching `ev0001_*`.
 
+## The run of record (`final_run.sh`)
+
+The command above is the first of seven call dirs this benchmark produced (`results/call_deep`,
+`_derep`, `_derep_ba`, `_derep_pr`, `_greedy`, `_greedy_pr`, `_greedy_seq`), built by layering
+up to four config files, some stages run by hand. Each answered a question — the answers are in
+`docs/handoff.md` — but the catalogue and the counting rule move between them, so none of them
+is a run to quote numbers from. `config_final.yaml` is that stack flattened: the greedy
+catalogue, `shared_junction: pool` with `ambiguous_host: resolve`, and `lineage_filter:
+sequence`. `config_final_strict.yaml` repeats only the `call` stage under the shipped default
+(`block_absent`), so the two differ in the counting rule alone.
+
+    bash benchmarks/sbr_deep/final_run.sh --dry-run    # preflight + snakemake -n
+    bash benchmarks/sbr_deep/final_run.sh --submit     # the whole thing, one driver job
+
+It refuses to start without the greedy catalogue, the reads, or a clean working tree
+(`ALLOW_DIRTY=1` overrides), writes the commit and both configs to
+`results/call_deep_final/report/provenance.txt` before anything runs, then produces
+`insitu_summary`, `call_funnel`, `call_report` (pool against block_absent as a state-change
+table), `taxon_movement` and the Brown pairs under both counting rules.
+
+Two things it deliberately does not do. It does not run the class time course — that is an
+array job, and it is the one piece of SBR compute that genuinely has to be redone, because the
+2026-12-16 series reported 79 classes where the deck has 187 and may have been built on
+`sbr_derep` rather than `sbr_greedy`. Step 4 rebuilds the host table on the right catalogue and
+prints the submission. And it does not fix issues #5 and #6, which touch exactly what this
+config turns on; it warns, because running before they are fixed means running twice.
+
+This run will not change a conclusion. The SBR result is a negative established five
+independent ways, and no catalogue or counting rule reaches the power it would take to
+overturn it.
+
 ## Junction reads without an aligner (`junction_kmers.sh`, `tools/shared_junctions.py`)
 
 `sbatch benchmarks/sbr_deep/junction_kmers.sh` counts reads carrying exact junction k-mers for

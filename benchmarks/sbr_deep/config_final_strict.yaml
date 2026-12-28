@@ -1,0 +1,21 @@
+# Layer on top of config_final.yaml: the same run under the shipped default counting rule.
+#
+#   EXTRA_CONFIG="benchmarks/sbr_deep/config_final.yaml \
+#     benchmarks/sbr_deep/config_final_strict.yaml" sbatch slurm/kairos_driver.sbatch call
+#
+# Only `call` re-runs; detect and assess on the greedy catalogue are reused, so this costs
+# minutes against the main run's hours.
+#
+# block_absent lets a junction class keep a segment from being called `absent` -- the
+# protection the class counts exist for -- but refuses to let them create presence: partial
+# and present still need the segment's own reads. That is the contig-level claim, and on this
+# catalogue it is nearly empty (the 2026-12-15 derep run produced one event, and that one was
+# not ambiguous), because 76% of breakpoints are shared over a median of 13 loci and the
+# segment's own count at the mphA partner junctions is 0 against a class count of 30-76.
+#
+# Reporting this beside results/call_deep_final is the point: the gap between the two is
+# exactly what the taxon-level reading buys and what it assumes. Keep ambiguous_host: resolve
+# here so the only difference between the two runs is the counting rule.
+call_dir: results/call_deep_final_strict
+call:
+  shared_junction: block_absent
