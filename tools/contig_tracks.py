@@ -313,9 +313,16 @@ def load_call(call_dir, cset):
     want = set(seg_of.values())
     path = os.path.join(call_dir, "states.tsv")
     if want and os.path.exists(path):
+        # n_span_own / n_span_class / junction_loci are what tells a segment's own reads from the
+        # reads its junction class holds across every locus that shares it. Without them two call
+        # dirs can disagree on every segment and the bundle cannot say why: under
+        # shared_junction: pool the class count replaces the segment's own span, so a shared
+        # junction can be present from the first timepoint on reads that belong to any locus in
+        # the class, while under block_absent the same segment is never present at all.
         keep = ["segment_id", "timepoint", "compartment", "state", "n", "n_left", "n_right",
                 "boundaries", "n_breakpoints", "lam", "p_miss", "contig_state",
-                "contig_depth", "contig_breadth", "empty", "samples"]
+                "contig_depth", "contig_breadth", "empty", "samples",
+                "n_span", "n_span_own", "n_span_class", "junction_loci"]
         parts = []
         for ch in pd.read_csv(path, sep="\t", chunksize=1_000_000, dtype=str,
                               keep_default_na=False):
@@ -353,6 +360,17 @@ def segment_verdict(rows, observed, prior, donor_rows=None, min_boundaries=2, mi
 
     Returns {verdict, reason, detail}. verdict is one of candidate / blocked / no_evidence.
     """
+    def num(r, key, default=0.0):
+        try:
+            return float(r.get(key, ""))
+        except (TypeError, ValueError):
+            return default
+
+    def tied(r):
+        """This row's evidence is the junction class's, not this segment's own."""
+        return (num(r, "junction_loci", 1) > 1
+                and num(r, "n_span_own") < min_reads <= num(r, "n_span_class"))
+
     obs_rows = [r for r in rows if r.get("timepoint")]
     if not obs_rows:
         return {"verdict": "no_evidence", "reason": "no states",
@@ -388,15 +406,44 @@ def segment_verdict(rows, observed, prior, donor_rows=None, min_boundaries=2, mi
                     "detail": f"{lead}{seen}. A segment needs {min_boundaries} breakpoints to be "
                               f"called present, and this region runs to the contig's edge, so it "
                               f"has one. The call never reaches the in situ step."}
+        tail = (f"; {n_und} undetermined (too shallow to tell)" if n_und else "")
+        # Under block_absent a shared junction's class reads only block absent: they never make
+        # the segment present, however many there are. That is not an absence of evidence -- the
+        # junction is plainly in the sample -- it is evidence that cannot be attributed to this
+        # contig's copy. Saying "never present" alone invites reading it as the element's absence.
+        cls = [r for r in obs_rows if tied(r)]
+        if cls:
+            best = max(cls, key=lambda r: num(r, "n_span_class"))
+            return {"verdict": "no_evidence", "reason": "never present on its own reads",
+                    "detail": f"{len(obs_rows)} observations, none present{tail}. At "
+                              f"{best['timepoint']} {best.get('compartment', '')} the junction "
+                              f"class carries {int(num(best, 'n_span_class'))} reads over "
+                              f"{int(num(best, 'junction_loci'))} loci while this segment's own "
+                              f"count is {int(num(best, 'n_span_own'))}: the junction is in the "
+                              f"sample, this contig's copy of it is not distinguishable. Under "
+                              f"shared_junction: pool the same rows read as present."}
         return {"verdict": "no_evidence", "reason": "never present",
-                "detail": f"{len(obs_rows)} observations, none present"
-                          + (f"; {n_und} undetermined (too shallow to tell)" if n_und else "")}
+                "detail": f"{len(obs_rows)} observations, none present{tail}"}
 
     t = min(tt for tt, _ in present)
     if not prior_times or t <= prior_times[0]:
-        return {"verdict": "blocked", "reason": "present at the first timepoint",
-                "detail": f"first seen at {t}, the earliest observation there is. An arrival "
-                          f"needs an earlier timepoint to have been without it."}
+        base = (f"first seen at {t}, the earliest observation there is. An arrival needs an "
+                f"earlier timepoint to have been without it.")
+        # With shared_junction: pool the class count replaces the segment's own span, so the
+        # first-timepoint presence that blocks the arrival can rest entirely on reads that belong
+        # to any locus in the class. The block is then a property of the rule set, not of the
+        # contig: the companion block_absent call has the same rows as never present.
+        first = [r for r in obs_rows if r["timepoint"] == t and r.get("state") == "present"]
+        if first and all(tied(r) for r in first):
+            r = first[0]
+            return {"verdict": "blocked", "reason": "present at the first timepoint, on tied reads",
+                    "detail": base + f" That presence is the junction class's: "
+                                     f"{int(num(r, 'n_span_class'))} reads over "
+                                     f"{int(num(r, 'junction_loci'))} loci against "
+                                     f"{int(num(r, 'n_span_own'))} of this segment's own, so it "
+                                     f"says the junction was in the community at {t}, not that "
+                                     f"this contig carried it."}
+        return {"verdict": "blocked", "reason": "present at the first timepoint", "detail": base}
     earlier = sorted({f"{tt} {ff}" for tt, ff in present if tt < t and ff in prior})
     if earlier:
         return {"verdict": "blocked", "reason": "seen earlier",
@@ -424,6 +471,18 @@ def segment_verdict(rows, observed, prior, donor_rows=None, min_boundaries=2, mi
             d = (f"present at {t} in {f}, {prev_state} at {prev_t}"
                  + (f" (\u03bb {lam:.2f})" if lam is not None else "")
                  + f", so tier {tier} if a donor supports it")
+            # A candidate that passes only because pooling credited it the class's reads is a
+            # candidate for the class, not for this contig: the arrival may be any locus that
+            # shares the junction. Say so here rather than let the gates imply the contig.
+            arr = [r for r in obs_rows if r["timepoint"] == t
+                   and r.get("compartment", "") == f and r.get("state") == "present"]
+            if arr and all(tied(r) for r in arr):
+                r = arr[0]
+                d += (f" -- but the arrival is the junction class's: "
+                      f"{int(num(r, 'n_span_class'))} reads over "
+                      f"{int(num(r, 'junction_loci'))} loci against "
+                      f"{int(num(r, 'n_span_own'))} of its own, so any locus in the class could "
+                      f"be the one that arrived")
             if donor_rows is not None:
                 dpres = {(r["timepoint"], r.get("compartment", "")) for r in donor_rows
                          if r.get("state") == "present"}

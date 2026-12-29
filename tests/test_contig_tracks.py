@@ -357,6 +357,52 @@ def test_a_one_breakpoint_segment_with_no_reads_is_still_just_no_evidence():
     assert ct.segment_verdict(rows, OBS, PRI)["reason"] == "never present"
 
 
+def _tied(t, comp, state, own, cls, loci=4, **kw):
+    """A states row whose junction is shared: `own` reads of its own, `cls` across the class."""
+    return {"timepoint": t, "compartment": comp, "state": state, "n": str(cls),
+            "n_span_own": str(own), "n_span_class": str(cls), "junction_loci": str(loci),
+            "n_breakpoints": "2", **kw}
+
+
+def test_a_first_timepoint_presence_on_tied_reads_says_whose_reads_they_are():
+    """pool credits a shared junction the class's span, so the t0 presence that blocks the
+    arrival can be reads of any locus in the class. The block is the rule set's, not the
+    contig's: the companion block_absent call has the same rows as never present."""
+    v = ct.segment_verdict([_tied("d1", "ML", "present", 0, 31),
+                            _tied("d2", "ML", "present", 1, 40)], OBS, PRI)
+    assert v["verdict"] == "blocked"
+    assert v["reason"] == "present at the first timepoint, on tied reads"
+    assert "31 reads over 4 loci" in v["detail"] and "0 of this segment's own" in v["detail"]
+
+
+def test_a_first_timepoint_presence_on_its_own_reads_keeps_the_plain_reason():
+    v = ct.segment_verdict([_tied("d1", "ML", "present", 18, 31)], OBS, PRI)
+    assert v["reason"] == "present at the first timepoint"
+
+
+def test_never_present_separates_an_absent_junction_from_an_unattributable_one():
+    """block_absent never lets class reads make a segment present, so `never present` alone
+    reads as the element's absence when the junction is plainly in the sample."""
+    v = ct.segment_verdict([_tied("d1", "ML", "undetermined", 0, 12),
+                            _tied("d2", "ML", "undetermined", 1, 36)], OBS, PRI)
+    assert v["verdict"] == "no_evidence"
+    assert v["reason"] == "never present on its own reads"
+    assert "36 reads over 4 loci" in v["detail"] and "not distinguishable" in v["detail"]
+    assert "pool" in v["detail"], "the reader needs to know the companion call disagrees here"
+
+
+def test_a_candidate_carried_by_tied_reads_says_the_class_arrived_not_the_contig():
+    rows = [_tied("d1", "ML", "absent", 0, 0, lam="7.4"), _tied("d2", "ML", "present", 1, 24)]
+    v = ct.segment_verdict(rows, OBS, PRI)
+    assert v["verdict"] == "candidate" and "tier A" in v["detail"]
+    assert "any locus in the class could be the one that arrived" in v["detail"]
+
+
+def test_a_candidate_on_its_own_reads_is_not_qualified():
+    rows = [_tied("d1", "ML", "absent", 0, 0, lam="7.4"), _tied("d2", "ML", "present", 22, 24)]
+    assert "any locus in the class" not in ct.segment_verdict(rows, OBS, PRI)["detail"]
+
+
 def _call_dir(tmp_path, name, with_event=True):
     """A call dir for the _mini_run fixture: one segment on c1, with or without an in situ event."""
     d = tmp_path / name

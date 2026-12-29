@@ -254,6 +254,9 @@ Kept because the wrong version is the one that comes back.
    redundant contigs holding high tied depth; median q0 is 0.99x. There was never much to lose.
 3. **"Pooling destroys the in situ contrast": no.** Segments changing state were 115,364 under
    pool against 115,655 under block_absent. The flat call count was the lineage filter.
+   **Challenged 2026-12-29**: on the mphA contigs the two rule sets agree on 0 of 45 segment rows
+   and their candidate sets are disjoint. Equal totals, different membership -- the comparison
+   has to be an overlap, not two counts. See the 2026-12-29 section.
 4. **The hardcoded `--max_overlap 1` was not a silent bug.** Of 182 removed pairs touching an
    mphA carrier the median ORF fraction is exactly 1.00 -- pure containment. Keep it at 1.0 for
    complex communities; the pairs a 0.9 threshold would remove have a median of 17 unshared
@@ -275,6 +278,8 @@ Kept because the wrong version is the one that comes back.
   catalogue-wide genus counts, not from the 32 classes.
 - Why Brown pair 146_TBBIJ6883B_HS x 614_BKBAA7920Q has `in_catalogue 1, n_events 0` is still
   unexplained; the ORF filter was ruled out.
+  **Lead, 2026-12-29**: 4 of 146's 5 segment rows are capped at partial by the contig-edge rule,
+  so they never reach `insitu.py`. Check whether the segment pairing with 614 is one of them.
 - Region-taxonomy reuse being unsafe is asserted, not tested.
 - `lambda = 0` at shared junctions on contigs at depth 80 (`flank_depth` is MAPQ-filtered while
   `contig_depth` is not): `p_miss` stays safe at 1, but the carrier-fraction model dies silently.
@@ -1164,6 +1169,71 @@ results to be taken out of it, since they are confusing and wrong until the re-r
 no number from the 2026-12-16 run, and points here for all of them. THIS FILE IS THE RECORD OF
 THE WITHDRAWN ANALYSIS -- do not assume the page still holds it. Earlier versions of the page,
 which did, are in its version history.
+
+## 2026-12-29, pool against block_absent on the mphA contigs: the two rule sets agree on nothing
+
+`contig_tracks.py --compare-call-dir` put `call_deep_final` (`shared_junction: pool`) beside
+`call_deep_final_strict` (`block_absent`) over the three mphA contigs: 45 event x segment rows,
+40 distinct segments, on 252_OGYXM7861O_HS (30), 375_GFGIA8953L (10) and 146_TBBIJ6883B_HS (5).
+
+**The two calls give the same verdict on 0 of 45 rows**, and their candidate sets are disjoint:
+
+                                        pool    block_absent
+    present at the first timepoint        24              --
+    only 1 breakpoint, capped at partial  14              --
+    never present                         --              41
+    not in the observed compartment        2               2   (different rows)
+    recipient gates pass                   5               2   (no row in common)
+
+pool's candidates are EV0031091 (SG0023786, 252) and EV0034850, EV0037276, EV0039479, EV0039480
+(375). block_absent's are EV0020379 (SG0053206) and EV0031110 (SG0023801), both on 252, and pool
+blocks both as *present at the first timepoint*. Not one segment is a candidate under both.
+
+**The mechanism, from the code, not inferred.** `detect_state.load_counts` under `pool` replaces a
+shared breakpoint's own span with its class span (`span = class_span`, the count over every locus
+in the class, taken at a lower MAPQ bar); under `block_absent` the class count only lifts `absent`
+to `undetermined` and never feeds `n`. So on a shared junction pool reads *the class is in the
+sample* as *this segment is present* -- at every timepoint, including the first, which is what
+`present at the first timepoint` means on 24 rows -- while block_absent leaves `n` at the
+segment's own count, which never reaches `min_reads`, which is what `never present` means on 41.
+The same rows, read two ways. Neither reading is an absence of the element.
+
+This is a counterexample to **"pooling destroys the in situ contrast: no"** in *Positions that
+were wrong* above. That position rests on a count: 115,364 segments changed state under pool
+against 115,655 under block_absent. The counts match and the *membership* does not. On this
+contig set pooling does not thin the contrast, it moves it: it manufactures five candidates whose
+arrival may belong to any locus in the class, and it buries the two segments whose own,
+untied reads arrive late. Treat the aggregate as unmeasured for identity, and re-derive it as an
+overlap, not as two totals, before quoting it again.
+
+**What was done about it (same day).** `contig_tracks.py` now carries `n_span`, `n_span_own`,
+`n_span_class` and `junction_loci` into the bundle -- without them the bundle could show the two
+calls disagreeing on every segment and could not say why -- and `segment_verdict` separates
+evidence a segment owns from evidence its class holds:
+
+- `present at the first timepoint, on tied reads` -- the t0 presence that blocks the arrival is
+  the class's span, so the block is the rule set's, not the contig's.
+- `never present on its own reads` -- the junction is in the sample, this contig's copy of it is
+  not distinguishable. Says the companion call reads the same rows as present.
+- `recipient gates pass` with *the arrival is the junction class's ... any locus in the class
+  could be the one that arrived* -- a candidate for the class, not for this contig.
+
+Six tests pin the three. **Re-run the bundle and reprint the table**: every row above should now
+say which of the two it is, and the five pool candidates should declare whether their arrival is
+their own or the class's. That is the one thing this comparison cannot yet tell you, and it
+decides whether anything here is worth calling.
+
+**146_TBBIJ6883B_HS, the predicted donor, has no route to a call under either rule set.** Four of
+its five rows are `only 1 breakpoint, capped at partial` (the contig-edge cap, `detect_state.py:281`),
+the fifth is present at t0. A segment capped at partial never reaches `insitu.py`, which reads
+only `present`. This is a strong lead on *Why Brown pair 146_TBBIJ6883B_HS x 614_BKBAA7920Q has
+`in_catalogue 1, n_events 0`* in *Claims ... NOT verified*: check whether the segment that pairs
+with 614 is one of the four capped ones. If it is, that question is answered and the answer is
+the cap, not the ORF filter and not the biology. **Not yet checked.**
+
+The cap is not confined to 146: 10 of 252's 30 rows and 13 of the 40 distinct segments are capped
+at partial. Together with SG0023777 (above), the contig-edge cap is now the single largest reason
+a segment on these contigs cannot be called, ahead of every biological filter.
 
 ## 2026-12-28, where to pick this up
 
