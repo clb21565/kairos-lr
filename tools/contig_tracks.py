@@ -364,6 +364,17 @@ def main(argv=None):
         if c not in sheet.columns:
             sheet[c] = ""
     sheet = sheet.sort_values(["timepoint", "compartment", "sample"])
+    # The series the class time course counts and the libraries assess aligned are different
+    # sheets with different names (SBR_* against DEEP_*). An --exclude naming one of them
+    # silently matches nothing in the other, so say which list each name was found in.
+    unmatched = excluded - set(sheet["sample"])
+    if unmatched:
+        warn(f"--exclude: {len(unmatched)} name(s) not in {args.samples}: "
+             f"{', '.join(sorted(unmatched))}")
+        if args.timecourse:
+            warn("  (checked against the time course's own sheet below)")
+        else:
+            warn("  nothing was excluded for them; is this the right sample sheet?")
 
     bams = {}
     if not args.no_depth:
@@ -416,13 +427,32 @@ def main(argv=None):
             in_run = set(pat["junction_class"])
             classes_here &= in_run
             timecourse["classes_in_run"] = len(in_run)
+        # $OUT/samples.tsv is the series the run actually counted: EXCLUDE has already been
+        # applied to it, and it carries the timepoint and compartment, which the file names do
+        # not. Order the series by it, not alphabetically. counts/ can still hold a file for an
+        # excluded sample (class_timecourse.sh warns about exactly this), so a counts file with
+        # no row in the sheet is dropped here too, and named.
+        tc_sheet = read_tsv(os.path.join(args.timecourse, "samples.tsv"))
+        order, meta_of = [], {}
+        if not tc_sheet.empty and "sample" in tc_sheet.columns:
+            for c in ("timepoint", "compartment"):
+                if c not in tc_sheet.columns:
+                    tc_sheet[c] = ""
+            tc_sheet = tc_sheet.sort_values(["timepoint", "compartment", "sample"])
+            order = list(tc_sheet["sample"])
+            meta_of = {r.sample: {"timepoint": r.timepoint, "compartment": r.compartment}
+                       for r in tc_sheet.itertuples()}
+
         cdir = os.path.join(args.timecourse, "counts")
-        series, totals = defaultdict(dict), {}
+        series, totals, ignored = defaultdict(dict), {}, []
         if os.path.isdir(cdir):
             for f in sorted(os.listdir(cdir)):
                 if not f.endswith(".tsv"):
                     continue
                 s = f[:-4]
+                if order and s not in meta_of:
+                    ignored.append(s)
+                    continue
                 t = read_tsv(os.path.join(cdir, f))
                 if t.empty or "junction_class" not in t.columns:
                     continue
@@ -432,11 +462,26 @@ def main(argv=None):
                 tp = os.path.join(cdir, s + ".total")
                 if os.path.exists(tp):
                     totals[s] = open(tp).read().strip().split()[0]
+        counted = [s for s in order if s in totals] or sorted(totals)
+        prov = {}
+        for f in sorted(os.listdir(args.timecourse)) if os.path.isdir(args.timecourse) else []:
+            if f.startswith("provenance."):
+                for line in open(os.path.join(args.timecourse, f)):
+                    if "=" in line:
+                        k, v = line.rstrip("\n").split("=", 1)
+                        prov[k] = v
+                break
         timecourse.update({"dir": args.timecourse, "classes_on_these_contigs": len(classes_here),
                            "series": {k: v for k, v in series.items()}, "reads_searched": totals,
-                           "samples_counted": sorted(totals)})
+                           "samples_counted": counted, "sample_meta": meta_of,
+                           "not_counted": [s for s in order if s not in totals],
+                           "ignored_counts": ignored, "provenance": prov})
         warn(f"time course: {len(classes_here)} of this contig set's junction classes are in the "
-             f"run, counted in {len(totals)} samples")
+             f"run, counted in {len(counted)} of {len(order) or len(totals)} series samples")
+        if ignored:
+            warn(f"  counts present but not in the series sheet, ignored: {', '.join(ignored)}")
+        if prov.get("EXCLUDE"):
+            warn(f"  the series excluded: {prov['EXCLUDE']}")
 
     # ── assemble ─────────────────────────────────────────────────────────────────────────────
     fa = None

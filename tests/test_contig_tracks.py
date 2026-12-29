@@ -155,3 +155,79 @@ def test_cli_builds_a_bundle_from_names_without_bams(tmp_path):
     ex = [s for s in b["samples"] if s["excluded"]]
     assert [s["sample"] for s in ex] == ["s2"], "an excluded day is recorded, not dropped"
     assert len(c["tracks"]) == 2 and "depth" not in c["tracks"][0]
+
+
+def _tc_dir(tmp_path):
+    """A class time-course OUT dir: a series sheet, provenance, counts, one stale counts file."""
+    d = tmp_path / "tc"
+    (d / "counts").mkdir(parents=True)
+    (d / "samples.tsv").write_text(
+        "sample\ttimepoint\tcompartment\treads\n"
+        "SBR_2020-04-03_ML\t2020-04-03\tML\tx\n"
+        "SBR_2020-03-20_ML\t2020-03-20\tML\tx\n")
+    (d / "provenance.local_0.txt").write_text(
+        "CAT=results/detect/sbr_greedy\nEXCLUDE=SBR_2020-03-27_ML SBR_2020-03-29_ML\n")
+    (d / "patterns.tsv").write_text("kmer\tjunction_class\tkind\tcontig\nAAA\tJC1\tjunction\tc1\n")
+    for s, n in (("SBR_2020-03-20_ML", 0), ("SBR_2020-04-03_ML", 7),
+                 ("SBR_2020-03-27_ML", 99)):          # the third is excluded from the series
+        (d / "counts" / f"{s}.tsv").write_text(f"junction_class\tkind\treads\nJC1\tjunction\t{n}\n")
+        (d / "counts" / f"{s}.total").write_text("4120000\n")
+    return d
+
+
+def _mini_run(tmp_path):
+    fd = tmp_path / "x.features"
+    fd.mkdir()
+    EVENTS.to_csv(fd / "events.tsv", sep="\t", index=False)
+    pd.DataFrame([{"bp_id": "BP1", "contig": "c1", "pos": 5000, "side": "L", "flank_bp": 400}]
+                 ).to_csv(fd / "breakpoints.tsv", sep="\t", index=False)
+    pd.DataFrame([{"bp_id": "BP1", "junction_class": "JC1", "status": "shared",
+                   "n_loci": 4, "n_contigs": 3, "n_bps": 2}]
+                 ).to_csv(fd / "junction_classes.tsv", sep="\t", index=False)
+    (tmp_path / "x.fa.fai").write_text("c1\t40000\t0\t60\t61\n")
+    (tmp_path / "samples.tsv").write_text(
+        "sample\ttimepoint\tcompartment\nDEEP_2020-03-20_ML\t2020-03-20\tML\n")
+    return fd
+
+
+def _run(tmp_path, *extra):
+    out = tmp_path / "b.json"
+    r = subprocess.run([sys.executable, TOOL, "--detect", str(tmp_path / "x"),
+                        "--samples", str(tmp_path / "samples.tsv"),
+                        "--contigs", "c1", "--no-depth", "--out", str(out), *extra],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return json.loads(out.read_text()), r.stderr
+
+
+def test_timecourse_is_ordered_by_the_series_sheet_not_the_file_names(tmp_path):
+    _mini_run(tmp_path)
+    b, _ = _run(tmp_path, "--timecourse", str(_tc_dir(tmp_path)))
+    tc = b["timecourse"]
+    assert tc["samples_counted"] == ["SBR_2020-03-20_ML", "SBR_2020-04-03_ML"], \
+        "sorted by timepoint from the sheet, which the file names cannot give"
+    assert tc["sample_meta"]["SBR_2020-04-03_ML"]["compartment"] == "ML"
+    assert tc["series"]["JC1"]["SBR_2020-04-03_ML"]["junction"] == 7
+
+
+def test_a_stale_counts_file_for_an_excluded_day_is_ignored_and_named(tmp_path):
+    _mini_run(tmp_path)
+    b, err = _run(tmp_path, "--timecourse", str(_tc_dir(tmp_path)))
+    tc = b["timecourse"]
+    assert tc["ignored_counts"] == ["SBR_2020-03-27_ML"]
+    assert "SBR_2020-03-27_ML" not in tc["series"]["JC1"], \
+        "99 reads from a day the series dropped must not reach the figure"
+    assert "ignored" in err
+
+
+def test_the_series_own_exclusions_are_carried_through(tmp_path):
+    _mini_run(tmp_path)
+    b, _ = _run(tmp_path, "--timecourse", str(_tc_dir(tmp_path)))
+    assert b["timecourse"]["provenance"]["EXCLUDE"] == "SBR_2020-03-27_ML SBR_2020-03-29_ML"
+
+
+def test_an_exclude_name_in_neither_sheet_is_reported(tmp_path):
+    _mini_run(tmp_path)
+    _, err = _run(tmp_path, "--exclude", "SBR_2020-04-10_INF")
+    assert "not in" in err and "SBR_2020-04-10_INF" in err
+    assert "right sample sheet" in err, "with no time course, it is probably the wrong sheet"
