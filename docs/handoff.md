@@ -1232,6 +1232,35 @@ byte offset and `final_run.sh`'s header has changed since it was submitted. Pull
    not from the 2024 paper's contig list. Depth exists only for samples that have a BAM, which
    on SBR is the six deep libraries: the weekly series is k-mer only.
 
+   **Open finding from the first real bundle (252_OGYXM7861O_HS, mphA).** A step-by-step
+   walkthrough is at https://claude.ai/artifact/J2fYm2zdP29eb91Ju5k3Rt (source
+   `~/projects/kairos/pages/mpha-call-walkthrough.html`). The short version:
+
+   - 252's region 1 (2-17,572, `_start_edge_`) is 94-100% MAPQ-0 in five of six libraries and
+     84% in `DEEP_2020-04-10_ML`, where bins with no MAPQ-20 depth fall from 72% to 6%. The
+     sequence is present throughout; what arrives is an organism carrying *this* contig's
+     variant. `contig_state` is `present` in every library and blocks nothing.
+   - Two unique-class junctions 47 bp apart at the region's right edge (BP0016581 at 17,572,
+     BP0061350 at 17,525) read 0 across five libraries with the flank covered 2-8x, then carry
+     24 and 20 reads on 10 April with the flank at 37x. Two independent reads of one arrival.
+   - **SG0023777 cannot be called, at any evidence level.** Its region runs off the contig's
+     left end, so it has one breakpoint; `detect_state.py:281` requires
+     `n_breakpoints >= call.min_boundaries` (2) for `present`, so it is capped at `partial`,
+     and `insitu.py` only ever reads `present`. It is confidently absent at 2020-03-20
+     (lambda 5.04, p_miss 0.039) and 2020-03-31 (6.68, 0.0096) and then carries 24 reads --
+     the cleanest arrival on the contig, and the one with no route to a call. Six of the seven
+     partner contigs at that edge pair through it. The seventh (375_GFGIA8953L, SG0023783) has
+     a breakpoint at each end, is called `present`, and passes the recipient gates as a tier-B
+     candidate. Every event on SG0023777 is also `refined: False`, so `call.unrefined: exclude`
+     is a second, independent block -- though BP0016581's junction class being *unique* is
+     evidence the breakpoint is a real boundary, which is what that rule assumes it is not.
+   - `insitu_events.tsv` and `insitu_excluded.tsv` are both empty for these contigs, so
+     SG0023783 seems never to have reached `insitu.py` as a candidate: grep `EV0031088` in
+     `insitu_excluded.tsv` to find out why (it carries no `hgt_level`, so probably the lineage
+     filter).
+   - The deep sheet has no influent library on 2020-04-10, so same-day import cannot be ruled
+     out on the day the element appears. `SBR_2020-04-10_INF` is one of the four excluded days.
+
 6. **Long-read Aalborg West** remains the active scientific thread: `tools/region_genes.py` has
    still not been run on BioCloud over the PROKKA output in `regions/`, and the 51 directed
    tier A events have not been read one at a time with `event_cards.py`.
