@@ -90,6 +90,9 @@ def parse_args(argv=None):
                         "(the call's --observed; empty = every compartment)")
     p.add_argument("--prior", default="",
                    help="compartments that count as having seen a segment (empty = every one)")
+    p.add_argument("--compare-call-dir", default="",
+                   help="a second call dir (e.g. the block_absent companion run): every segment "
+                        "also carries its states and verdict from there, and cmp_differs")
     p.add_argument("--min-boundaries", type=int, default=2,
                    help="the call's call.min_boundaries, to say when a segment cannot be present")
     p.add_argument("--min-reads", type=int, default=2, help="the call's call.min_reads (k)")
@@ -293,6 +296,51 @@ def depth_track(bam, contig, length, nbins, min_mapq, max_reads):
 
 # ── why a segment is not an in situ event ────────────────────────────────────────────────────
 
+def load_call(call_dir, cset):
+    """segments, states, events and exclusions of one call dir, for the given contigs.
+
+    Returns ({(event_id, contig): segment_id}, {segment_id: [state rows]}, events, exclusions).
+    An empty call_dir gives four empties, so a caller can read a second dir unconditionally."""
+    seg_of, states, insitu, excluded_events = {}, {}, [], []
+    if not call_dir:
+        return seg_of, states, insitu, excluded_events
+    sg = read_tsv(os.path.join(call_dir, "segments.tsv"))
+    if not sg.empty:
+        sg = sg[sg["contig"].isin(cset)]
+        for r in sg.itertuples():
+            for x in str(r.events).split(";"):
+                seg_of[(x, r.contig)] = r.segment_id
+    want = set(seg_of.values())
+    path = os.path.join(call_dir, "states.tsv")
+    if want and os.path.exists(path):
+        keep = ["segment_id", "timepoint", "compartment", "state", "n", "n_left", "n_right",
+                "boundaries", "n_breakpoints", "lam", "p_miss", "contig_state",
+                "contig_depth", "contig_breadth", "empty", "samples"]
+        parts = []
+        for ch in pd.read_csv(path, sep="\t", chunksize=1_000_000, dtype=str,
+                              keep_default_na=False):
+            parts.append(ch.loc[ch["segment_id"].isin(want),
+                                [k for k in keep if k in ch.columns]])
+        st = pd.concat(parts) if parts else pd.DataFrame()
+        if not st.empty:
+            states = {s: g.drop(columns="segment_id").to_dict("records")
+                      for s, g in st.groupby("segment_id")}
+
+    def touching(df):
+        if df.empty:
+            return []
+        cols = [c for c in df.columns
+                if "contig" in c or "segment" in c or "recipient" in c or "donor" in c]
+        m = pd.Series(False, index=df.index)
+        for c in cols:
+            m |= df[c].isin(cset)
+        return df[m].to_dict("records")
+
+    insitu = touching(read_tsv(os.path.join(call_dir, "insitu_events.tsv")))
+    excluded_events = touching(read_tsv(os.path.join(call_dir, "insitu_excluded.tsv")))
+    return seg_of, states, insitu, excluded_events
+
+
 def segment_verdict(rows, observed, prior, donor_rows=None, min_boundaries=2, min_reads=2):
     """Replay insitu.py's recipient gates against one segment's states.tsv rows.
 
@@ -442,42 +490,11 @@ def main(argv=None):
                  for r in jc.itertuples() if r.bp_id in bp_ids}
 
     evs = ev[ev["contig_1"].isin(cset) | ev["contig_2"].isin(cset)]
-    seg_of, states = {}, {}
-    insitu, excluded_events = [], []
-    if args.call_dir:
-        sg = read_tsv(os.path.join(args.call_dir, "segments.tsv"))
-        if not sg.empty:
-            sg = sg[sg["contig"].isin(cset)]
-            for r in sg.itertuples():
-                for x in str(r.events).split(";"):
-                    seg_of[(x, r.contig)] = r.segment_id
-        want = set(seg_of.values())
-        path = os.path.join(args.call_dir, "states.tsv")
-        if want and os.path.exists(path):
-            keep = ["segment_id", "timepoint", "compartment", "state", "n", "n_left", "n_right",
-                    "boundaries", "n_breakpoints", "lam", "p_miss", "contig_state",
-                    "contig_depth", "contig_breadth", "empty", "samples"]
-            parts = []
-            for ch in pd.read_csv(path, sep="\t", chunksize=1_000_000, dtype=str,
-                                  keep_default_na=False):
-                parts.append(ch.loc[ch["segment_id"].isin(want),
-                                    [k for k in keep if k in ch.columns]])
-            st = pd.concat(parts) if parts else pd.DataFrame()
-            if not st.empty:
-                states = {s: g.drop(columns="segment_id").to_dict("records")
-                          for s, g in st.groupby("segment_id")}
-        def touching(df):
-            if df.empty:
-                return []
-            cols = [c for c in df.columns
-                    if "contig" in c or "segment" in c or "recipient" in c or "donor" in c]
-            m = pd.Series(False, index=df.index)
-            for c in cols:
-                m |= df[c].isin(cset)
-            return df[m].to_dict("records")
-
-        insitu = touching(read_tsv(os.path.join(args.call_dir, "insitu_events.tsv")))
-        excluded_events = touching(read_tsv(os.path.join(args.call_dir, "insitu_excluded.tsv")))
+    seg_of, states, insitu, excluded_events = load_call(args.call_dir, cset)
+    seg_of2, states2, insitu2, excluded2 = load_call(args.compare_call_dir, cset)
+    if args.compare_call_dir and not states2:
+        warn(f"--compare-call-dir {args.compare_call_dir} gave no states for these contigs; "
+             "is it the right dir, and has its states.tsv been written?")
 
     # ── samples ──────────────────────────────────────────────────────────────────────────────
     sheet = read_tsv(args.samples)
@@ -718,6 +735,45 @@ def main(argv=None):
                 states.get(partner_seg) if partner_seg in states else None,
                 args.min_boundaries, args.min_reads)
 
+        # the same segments read out of a second call dir, so two rule sets sit side by side
+        for x in segs:
+            if not args.compare_call_dir:
+                continue
+            sid2 = seg_of2.get((x["event_id"], contig), "")
+            x["segment_id_cmp"] = sid2
+            rows2 = states2.get(sid2, [])
+            x["states_cmp"] = rows2
+            if not sid2:
+                # word it exactly as the main path does, or cmp_differs fires on an event that
+                # neither call built a segment for
+                x["verdict_cmp"] = {"verdict": "no_evidence", "reason": "no segment",
+                                    "detail": "the call built no segment for this event"}
+                x["cmp_differs"] = ((x["verdict"]["verdict"], x["verdict"]["reason"])
+                                    != (x["verdict_cmp"]["verdict"], x["verdict_cmp"]["reason"]))
+                continue
+            if x["event_id"] in {r.get("event_id") for r in insitu2}:
+                mine2 = [r for r in insitu2 if r.get("event_id") == x["event_id"]]
+                m = mine2[0]
+                # name the role exactly as the main path does, or cmp_differs fires on wording
+                role2 = ("recipient" if any(r.get("recipient_contig") == contig for r in mine2)
+                         else "donor")
+                x["verdict_cmp"] = {"verdict": "called", "reason": f"in situ event ({role2})",
+                                    "detail": f"tier {m.get('tier', '?')}, "
+                                              f"{m.get('direction', '')}, at {m.get('timepoint', '')}"}
+            elif x["event_id"] in {r.get("event_id") for r in excluded2}:
+                r = next(q for q in excluded2 if q.get("event_id") == x["event_id"])
+                x["verdict_cmp"] = {"verdict": "blocked",
+                                    "reason": f"filtered: {r.get('reason', 'unknown')}",
+                                    "detail": "insitu_excluded.tsv kept this event out of the call"}
+            else:
+                pseg2 = seg_of2.get((x["event_id"], x["partner"]), "")
+                x["verdict_cmp"] = segment_verdict(
+                    rows2, observed, prior,
+                    states2.get(pseg2) if pseg2 in states2 else None,
+                    args.min_boundaries, args.min_reads)
+            x["cmp_differs"] = ((x["verdict"]["verdict"], x["verdict"]["reason"])
+                                != (x["verdict_cmp"]["verdict"], x["verdict_cmp"]["reason"]))
+
         out_contigs.append({
             "contig": contig,
             "length": L,
@@ -734,11 +790,14 @@ def main(argv=None):
                             key=lambda g: g["start"]),
             "states": {x["segment_id"]: states.get(x["segment_id"], [])
                        for x in segs if x["segment_id"]},
+            "states_cmp": {x["segment_id_cmp"]: states2.get(x["segment_id_cmp"], [])
+                           for x in segs if x.get("segment_id_cmp")},
             "tracks": tracks,
         })
 
     bundle = {
         "meta": {"detect": det, "catalogue": cat, "features": fd, "call_dir": args.call_dir,
+                 "compare_call_dir": args.compare_call_dir,
                  "assess_dir": args.assess_dir, "samples_sheet": args.samples,
                  "bins": args.bins, "min_mapq": args.min_mapq,
                  "gene": args.gene, "excluded": sorted(excluded),
@@ -748,6 +807,8 @@ def main(argv=None):
         "contigs": out_contigs,
         "insitu_events": insitu,
         "insitu_excluded": excluded_events,
+        "insitu_events_cmp": insitu2,
+        "insitu_excluded_cmp": excluded2,
         "compartments": {"observed": observed, "prior": prior},
         "timecourse": timecourse,
     }

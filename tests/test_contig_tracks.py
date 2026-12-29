@@ -355,3 +355,77 @@ def test_a_one_breakpoint_segment_with_no_reads_is_still_just_no_evidence():
     rows = [{"timepoint": "2020-03-20", "compartment": "ML", "state": "absent", "n": "0",
              "n_breakpoints": "1", "lam": "5.04"}]
     assert ct.segment_verdict(rows, OBS, PRI)["reason"] == "never present"
+
+
+def _call_dir(tmp_path, name, with_event=True):
+    """A call dir for the _mini_run fixture: one segment on c1, with or without an in situ event."""
+    d = tmp_path / name
+    d.mkdir()
+    pd.DataFrame([{"segment_id": "SG1", "contig": "c1", "events": "EV1"}]
+                 ).to_csv(d / "segments.tsv", sep="\t", index=False)
+    pd.DataFrame([
+        {"segment_id": "SG1", "timepoint": "2020-03-20", "compartment": "ML", "state": "absent",
+         "n": 0, "n_left": 0, "n_right": 0, "boundaries": 0, "n_breakpoints": 2, "lam": 6.0,
+         "p_miss": 0.01, "contig_state": "present", "contig_depth": 30, "contig_breadth": 0.9,
+         "empty": 0, "samples": "DEEP_2020-03-20_ML"},
+        {"segment_id": "SG1", "timepoint": "2020-04-10", "compartment": "ML", "state": "present",
+         "n": 20, "n_left": 10, "n_right": 10, "boundaries": 2, "n_breakpoints": 2, "lam": 25.0,
+         "p_miss": 0.0, "contig_state": "present", "contig_depth": 70, "contig_breadth": 0.96,
+         "empty": 0, "samples": "DEEP_2020-04-10_ML"},
+    ]).to_csv(d / "states.tsv", sep="\t", index=False)
+    rows = ([{"event_id": "EV1", "recipient_contig": "c1", "donor_contig": "c2",
+              "tier": "A", "direction": "directed", "timepoint": "2020-04-10"}]
+            if with_event else [])
+    pd.DataFrame(rows, columns=["event_id", "recipient_contig", "donor_contig", "tier",
+                                "direction", "timepoint"]
+                 ).to_csv(d / "insitu_events.tsv", sep="\t", index=False)
+    pd.DataFrame(columns=["event_id", "reason"]).to_csv(d / "insitu_excluded.tsv",
+                                                        sep="\t", index=False)
+    return d
+
+
+def test_load_call_on_an_empty_dir_gives_four_empties():
+    """So a caller can read a second call dir without branching on whether one was given."""
+    assert ct.load_call("", {"c1"}) == ({}, {}, [], [])
+
+
+def test_compare_call_dir_puts_both_verdicts_on_every_segment(tmp_path):
+    """Two call dirs, one bundle. The second called no in situ event -- the block_absent case --
+    so its segment falls back to the replayed gates and says why, and cmp_differs catches it."""
+    _mini_run(tmp_path)
+    a = _call_dir(tmp_path, "call_a", with_event=True)
+    b = _call_dir(tmp_path, "call_b", with_event=False)
+    bundle, _ = _run(tmp_path, "--call-dir", str(a), "--compare-call-dir", str(b))
+    assert bundle["meta"]["compare_call_dir"] == str(b)
+    segs = [x for x in bundle["contigs"][0]["segments"] if x.get("segment_id") == "SG1"]
+    assert segs, "the segment did not reach the bundle"
+    s = segs[0]
+    assert s["verdict"]["reason"].startswith("in situ event")
+    assert s["verdict_cmp"]["reason"] != s["verdict"]["reason"]
+    assert s["cmp_differs"] is True
+    assert s["states_cmp"] and bundle["insitu_events_cmp"] == []
+    assert bundle["contigs"][0]["states_cmp"]["SG1"]
+
+
+def test_two_identical_call_dirs_differ_nowhere(tmp_path):
+    """cmp_differs must compare the verdicts, not how each side happens to word the role."""
+    _mini_run(tmp_path)
+    a = _call_dir(tmp_path, "call_a")
+    b = _call_dir(tmp_path, "call_b")
+    bundle, _ = _run(tmp_path, "--call-dir", str(a), "--compare-call-dir", str(b))
+    segs = bundle["contigs"][0]["segments"]
+    assert segs and all(x["cmp_differs"] is False for x in segs if "cmp_differs" in x)
+
+
+def test_without_compare_call_dir_no_segment_carries_a_second_verdict(tmp_path):
+    _mini_run(tmp_path)
+    bundle, _ = _run(tmp_path, "--call-dir", str(_call_dir(tmp_path, "call_a")))
+    assert bundle["meta"]["compare_call_dir"] == ""
+    assert all("verdict_cmp" not in x for x in bundle["contigs"][0]["segments"])
+
+
+def test_a_compare_dir_with_no_states_is_reported_not_silently_empty(tmp_path):
+    _mini_run(tmp_path)
+    _, err = _run(tmp_path, "--call-dir", str(_call_dir(tmp_path, "call_a")),
+                  "--compare-call-dir", str(tmp_path / "nowhere"))
+    assert "gave no states" in err
