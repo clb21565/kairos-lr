@@ -334,3 +334,24 @@ def test_a_donor_seen_earlier_makes_it_directed():
 
 def test_no_states_at_all_is_said_plainly():
     assert ct.segment_verdict([], OBS, PRI)["reason"] == "no states"
+
+
+def test_a_one_breakpoint_segment_is_capped_at_partial_not_called_absent_of_evidence():
+    """A contig-edge region has one breakpoint, so `strict` can never hold and insitu, which
+    only looks at `present`, never sees it -- however clean the arrival is."""
+    rows = [{"timepoint": "2020-03-20", "compartment": "ML", "state": "absent", "n": "0",
+             "n_breakpoints": "1", "lam": "5.04"},
+            {"timepoint": "2020-03-31", "compartment": "INF", "state": "absent", "n": "0",
+             "n_breakpoints": "1", "lam": "6.68"},
+            {"timepoint": "2020-04-10", "compartment": "ML", "state": "partial", "n": "24",
+             "n_breakpoints": "1", "lam": "24.79"}]
+    v = ct.segment_verdict(rows, OBS, PRI)
+    assert v["verdict"] == "blocked"
+    assert v["reason"] == "only 1 breakpoint, capped at partial"
+    assert "confidently absent" in v["detail"] and "n=24" in v["detail"]
+
+
+def test_a_one_breakpoint_segment_with_no_reads_is_still_just_no_evidence():
+    rows = [{"timepoint": "2020-03-20", "compartment": "ML", "state": "absent", "n": "0",
+             "n_breakpoints": "1", "lam": "5.04"}]
+    assert ct.segment_verdict(rows, OBS, PRI)["reason"] == "never present"

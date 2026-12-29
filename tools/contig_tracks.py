@@ -90,6 +90,9 @@ def parse_args(argv=None):
                         "(the call's --observed; empty = every compartment)")
     p.add_argument("--prior", default="",
                    help="compartments that count as having seen a segment (empty = every one)")
+    p.add_argument("--min-boundaries", type=int, default=2,
+                   help="the call's call.min_boundaries, to say when a segment cannot be present")
+    p.add_argument("--min-reads", type=int, default=2, help="the call's call.min_reads (k)")
     p.add_argument("--no-depth", action="store_true", help="skip the BAMs entirely")
     p.add_argument("--out", required=True)
     return p.parse_args(argv)
@@ -290,7 +293,7 @@ def depth_track(bam, contig, length, nbins, min_mapq, max_reads):
 
 # ── why a segment is not an in situ event ────────────────────────────────────────────────────
 
-def segment_verdict(rows, observed, prior, donor_rows=None):
+def segment_verdict(rows, observed, prior, donor_rows=None, min_boundaries=2, min_reads=2):
     """Replay insitu.py's recipient gates against one segment's states.tsv rows.
 
     insitu.py reports what it called; the question a figure gets asked is why a contig that
@@ -318,6 +321,25 @@ def segment_verdict(rows, observed, prior, donor_rows=None):
     if not present:
         states = [r.get("state") for r in obs_rows]
         n_und = sum(1 for x in states if x == "undetermined")
+        # A segment whose region runs off the end of its contig has one breakpoint, and
+        # detect_state's `strict` needs n_breakpoints >= min_boundaries, so it is capped at
+        # partial however many junction reads arrive. insitu only ever looks at `present`, so
+        # such a segment cannot be called whatever the evidence does. Say that, rather than
+        # reporting it as an absence of evidence.
+        nbp = max((int(r["n_breakpoints"]) for r in obs_rows
+                   if str(r.get("n_breakpoints", "")).isdigit()), default=0)
+        got = [r for r in obs_rows
+               if str(r.get("n", "")).isdigit() and int(r["n"]) >= min_reads]
+        if 0 < nbp < min_boundaries and got:
+            seen = ", ".join(f"{r['timepoint']} {r.get('compartment','')} n={r['n']}"
+                             for r in got)
+            was_absent = [r for r in obs_rows if r.get("state") == "absent"]
+            lead = (f"confidently absent at {', '.join(r['timepoint'] for r in was_absent)}, then "
+                    if was_absent else "")
+            return {"verdict": "blocked", "reason": f"only {nbp} breakpoint, capped at partial",
+                    "detail": f"{lead}{seen}. A segment needs {min_boundaries} breakpoints to be "
+                              f"called present, and this region runs to the contig's edge, so it "
+                              f"has one. The call never reaches the in situ step."}
         return {"verdict": "no_evidence", "reason": "never present",
                 "detail": f"{len(obs_rows)} observations, none present"
                           + (f"; {n_und} undetermined (too shallow to tell)" if n_und else "")}
@@ -693,7 +715,8 @@ def main(argv=None):
             partner_seg = seg_of.get((x["event_id"], x["partner"]), "")
             x["verdict"] = segment_verdict(
                 states.get(sid, []), observed, prior,
-                states.get(partner_seg) if partner_seg in states else None)
+                states.get(partner_seg) if partner_seg in states else None,
+                args.min_boundaries, args.min_reads)
 
         out_contigs.append({
             "contig": contig,
