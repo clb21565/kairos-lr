@@ -1172,6 +1172,10 @@ which did, are in its version history.
 
 ## 2026-12-29, pool against block_absent on the mphA contigs: the two rule sets agree on nothing
 
+> **Read the STOP section below this one first (2026-12-29).** The author halted this line of
+> work; parts of what follows were argued from a printed table rather than from the files, and at
+> least two claims made in the same sitting were wrong.
+
 `contig_tracks.py --compare-call-dir` put `call_deep_final` (`shared_junction: pool`) beside
 `call_deep_final_strict` (`block_absent`) over the three mphA contigs: 45 event x segment rows,
 40 distinct segments, on 252_OGYXM7861O_HS (30), 375_GFGIA8953L (10) and 146_TBBIJ6883B_HS (5).
@@ -1234,6 +1238,75 @@ the cap, not the ORF filter and not the biology. **Not yet checked.**
 The cap is not confined to 146: 10 of 252's 30 rows and 13 of the 40 distinct segments are capped
 at partial. Together with SG0023777 (above), the contig-edge cap is now the single largest reason
 a segment on these contigs cannot be called, ahead of every biological filter.
+
+## 2026-12-29, STOP: the 146 -> 252 diagnosis is unresolved and the session above is not trustworthy
+
+The author stopped this line of work to go through it by hand. **Nothing in this section or in the
+2026-12-29 section above should be used until that review has happened.** The assistant's reading
+changed three times in one sitting and at least two of its statements were plainly wrong. What
+follows is the commands and their output, and the list of what is unchecked. The interpretations
+are deliberately left out.
+
+### What was run, and what came back
+
+1. `contig_tracks.py --compare-call-dir` over the mphA contigs: 45 event x segment rows, the two
+   calls agreeing on none of them (table in the section above).
+2. 146_TBBIJ6883B_HS's five segments in `call_deep_final/states.tsv`: **2 present, 18 partial**.
+3. `events.tsv` does contain an event pairing the two contigs: **EV0015056**, 146 region
+   21594-23788 (one breakpoint, `_end_edge_`) with 252 region 617-2811 (two breakpoints,
+   `_start_edge_`). Its segments are **SG0011269 (146)** and **SG0049423 (252)**.
+4. SG0049423's rows, pool then block_absent:
+
+       2020-03-20 ML  present       n=51 (26/25)  own=0  class=51  loci=15  lam=0.10  p_miss=0.9954
+       2020-03-31 INF present       n=52 (35/17)  own=0  class=52  loci=15  lam=0.04  p_miss=0.9994
+       2020-04-03 INF present       n=15  (9/6)   own=0  class=15  loci=15  lam=0.00  p_miss=1.0000
+       2020-04-10 ML  present       n=78 (32/46)  own=1  class=78  loci=15  lam=1.03  p_miss=0.7259
+
+       2020-03-20 ML  undetermined  n=0   (0/0)   own=0  class=51  loci=15  lam=0.10  p_miss=0.9954
+       2020-03-31 INF undetermined  n=0   (0/0)   own=0  class=52  loci=15  lam=0.04  p_miss=0.9994
+       2020-04-03 INF undetermined  n=0   (0/0)   own=0  class=15  loci=15  lam=0.00  p_miss=1.0000
+       2020-04-10 ML  undetermined  n=1   (0/1)   own=1  class=78  loci=15  lam=1.03  p_miss=0.7259
+
+   Those are the numbers. **Whether `own=0` with `present` and both boundaries confirmed is a
+   defect, an expected consequence of `shared_junction: pool`, or a misreading of what
+   `n_span_own` sums over, is NOT settled.** It was asserted to be a defect in conversation. It
+   has not been checked against `load_counts`, against a second event, or against anything else.
+
+### Where the assistant was wrong, so the same mistakes are not repeated
+
+- Claimed 146 "can never be present, so it can never be a donor", from the contig-edge breakpoint
+  cap. **Wrong**: 146 has 2 present rows (check 2). The cap explanation for this pair is dead.
+- Claimed 146's and 252's event ids were disjoint, so the pair was "never proposed". **Wrong**:
+  EV0015056 pairs them (check 3). That claim was made from a printed table, not from `events.tsv`.
+- Claimed the absence of an event from both `insitu_events.tsv` and `insitu_excluded.tsv` proves
+  it failed the gates in `call_group` silently. The code reading behind it (bare `continue` at
+  `scripts/insitu.py:330` and `:345`, exclusions written only for rows that already passed) was
+  not wrong on its face, but it was used to support the two wrong claims above and has not been
+  tested against this event.
+
+### Unchecked, and needed before any of this means anything
+
+- **SG0011269, 146's own side of EV0015056, was never looked at.** Only 252's side was printed.
+- **Which two rows are 146's `present` ones** (segment, timepoint, compartment) was never printed.
+- EV0015056 appears in the bundle under 252 (as SG0049423) but not under 146. Why a bundle lists
+  one side of an event and not the other is unexplained.
+- The two bundles built this day were not the same contig set: EV0031088 is in the second and not
+  the first. The 45-row table and the later three-row output are therefore not strictly comparable.
+- Whether `lam` ~ 0 with 51 class reads at the same junction is the MAPQ-filtered `flank_depth`
+  problem already on the unverified list, or something else, is a guess.
+- Nothing here was checked against a second event, a second contig pair, or the simulation.
+
+### The state of the question
+
+Why the Brown mphA pair 146_TBBIJ6883B_HS -> 252_OGYXM7861O_HS produces no in situ event is
+**still open**. Position 1 in *Positions that were wrong and were corrected* -- that mphA is
+"cannot evaluate", not "refuted" -- is unaffected by anything here and still stands.
+
+The code committed this day (79a59c0, c27ef73, 814e4e3) is tested and does what its messages say:
+it carries the own-vs-class columns into the bundle, words the verdicts, and prints them. That is
+independent of whether the readings above are right. The report page's section 07
+(https://claude.ai/artifact/J2fYm2zdP29eb91Ju5k3Rt) states the 2026-12-29 comparison in a
+confident voice and **has not been marked with this caveat**.
 
 ## 2026-12-28, where to pick this up
 
