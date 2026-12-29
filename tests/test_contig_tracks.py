@@ -258,3 +258,79 @@ def test_an_empty_timecourse_dir_says_so(tmp_path):
     empty.mkdir()
     _, err = _run(tmp_path, "--timecourse", str(empty))
     assert "nothing to read" in err and "has the series been run" in err
+
+
+# ── why a segment is not an in situ event ────────────────────────────────────────────────────
+
+def _rows(*triples):
+    """(timepoint, compartment, state[, lam]) -> states.tsv-shaped records."""
+    out = []
+    for x in triples:
+        t, c, st = x[:3]
+        out.append({"timepoint": t, "compartment": c, "state": st,
+                    "lam": str(x[3]) if len(x) > 3 else ""})
+    return out
+
+
+OBS, PRI = ["ML"], ["ML", "INF"]
+
+
+def test_already_there_at_the_first_timepoint_is_not_an_arrival():
+    v = ct.segment_verdict(_rows(("d1", "ML", "present"), ("d2", "ML", "present")), OBS, PRI)
+    assert v["verdict"] == "blocked"
+    assert v["reason"] == "present at the first timepoint"
+
+
+def test_never_present_counts_the_undetermined_observations():
+    v = ct.segment_verdict(_rows(("d1", "ML", "undetermined"), ("d2", "ML", "absent"),
+                                 ("d3", "ML", "undetermined")), OBS, PRI)
+    assert v["verdict"] == "no_evidence" and v["reason"] == "never present"
+    assert "2 undetermined" in v["detail"], "an absence nobody could have seen is not an absence"
+
+
+def test_an_arrival_after_a_clean_earlier_day_is_a_candidate():
+    v = ct.segment_verdict(_rows(("d1", "ML", "absent", 7.4), ("d2", "ML", "present")), OBS, PRI)
+    assert v["verdict"] == "candidate"
+    assert "tier A" in v["detail"] and "\u03bb 7.40" in v["detail"]
+
+
+def test_an_undetermined_previous_day_is_tier_b_not_tier_a():
+    v = ct.segment_verdict(_rows(("d1", "ML", "undetermined", 0.6), ("d2", "ML", "present")),
+                           OBS, PRI)
+    assert v["verdict"] == "candidate" and "tier B" in v["detail"]
+
+
+def test_the_same_day_in_the_influent_blocks_the_call():
+    v = ct.segment_verdict(_rows(("d1", "ML", "absent"), ("d1", "INF", "absent"),
+                                 ("d2", "ML", "present"), ("d2", "INF", "present")), OBS, PRI)
+    assert v["verdict"] == "blocked"
+    assert v["reason"] == "same day in another compartment"
+
+
+def test_first_seen_in_the_influent_is_not_looked_at_as_a_recipient():
+    """insitu.py takes t as the first presence across observed|prior, so an element that shows
+    up in the influent first is rejected there, not by the 'seen earlier' gate (which that
+    ordering makes unreachable). This mirrors it rather than improving on it."""
+    v = ct.segment_verdict(_rows(("d1", "ML", "absent"), ("d1", "INF", "absent"),
+                                 ("d2", "INF", "present"), ("d3", "ML", "present")), OBS, PRI)
+    assert v["verdict"] == "blocked"
+    assert v["reason"] == "not in the observed compartment"
+    assert "INF" in v["detail"]
+
+
+def test_a_donor_never_seen_leaves_no_direction():
+    rec = _rows(("d1", "ML", "absent"), ("d2", "ML", "present"))
+    don = _rows(("d1", "ML", "absent"), ("d2", "ML", "absent"))
+    v = ct.segment_verdict(rec, OBS, PRI, donor_rows=don)
+    assert v["verdict"] == "blocked" and v["reason"] == "no donor evidence"
+
+
+def test_a_donor_seen_earlier_makes_it_directed():
+    rec = _rows(("d1", "ML", "absent"), ("d2", "ML", "present"))
+    don = _rows(("d1", "ML", "present"), ("d2", "ML", "present"))
+    v = ct.segment_verdict(rec, OBS, PRI, donor_rows=don)
+    assert v["verdict"] == "candidate" and "directed" in v["detail"]
+
+
+def test_no_states_at_all_is_said_plainly():
+    assert ct.segment_verdict([], OBS, PRI)["reason"] == "no states"

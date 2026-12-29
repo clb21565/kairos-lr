@@ -85,6 +85,11 @@ def parse_args(argv=None):
     p.add_argument("--exclude", default="",
                    help="sample names to leave out, comma or space separated (mirrors the "
                         "time course's EXCLUDE); they are recorded as excluded, not dropped silently")
+    p.add_argument("--observed", default="",
+                   help="compartments where a recipient is looked for, comma separated "
+                        "(the call's --observed; empty = every compartment)")
+    p.add_argument("--prior", default="",
+                   help="compartments that count as having seen a segment (empty = every one)")
     p.add_argument("--no-depth", action="store_true", help="skip the BAMs entirely")
     p.add_argument("--out", required=True)
     return p.parse_args(argv)
@@ -281,6 +286,95 @@ def depth_track(bam, contig, length, nbins, min_mapq, max_reads):
     return {"hi": f(hi), "all": f(lo), "reads": n, "capped": capped}
 
 
+
+
+# ── why a segment is not an in situ event ────────────────────────────────────────────────────
+
+def segment_verdict(rows, observed, prior, donor_rows=None):
+    """Replay insitu.py's recipient gates against one segment's states.tsv rows.
+
+    insitu.py reports what it called; the question a figure gets asked is why a contig that
+    looks like a plausible recipient was not called, and that answer is only implicit in
+    states.tsv. The gates are Group.recipient_new's, in its order: ever present; first seen
+    after the first prior observation; not present earlier in a prior compartment; present in
+    the observed compartment and nowhere else that day. Then the donor must have been seen
+    before (directed) or appear alongside (unresolved).
+
+    Returns {verdict, reason, detail}. verdict is one of candidate / blocked / no_evidence.
+    """
+    obs_rows = [r for r in rows if r.get("timepoint")]
+    if not obs_rows:
+        return {"verdict": "no_evidence", "reason": "no states",
+                "detail": "the call wrote no row for this segment"}
+    comps = {r.get("compartment", "") for r in obs_rows}
+    observed = (set(observed) & comps) or comps
+    prior = (set(prior) & comps) or comps
+
+    present = {(r["timepoint"], r.get("compartment", "")) for r in obs_rows
+               if r.get("state") == "present"}
+    times = sorted({r["timepoint"] for r in obs_rows})
+    prior_times = sorted({r["timepoint"] for r in obs_rows if r.get("compartment", "") in prior})
+
+    if not present:
+        states = [r.get("state") for r in obs_rows]
+        n_und = sum(1 for x in states if x == "undetermined")
+        return {"verdict": "no_evidence", "reason": "never present",
+                "detail": f"{len(obs_rows)} observations, none present"
+                          + (f"; {n_und} undetermined (too shallow to tell)" if n_und else "")}
+
+    t = min(tt for tt, _ in present)
+    if not prior_times or t <= prior_times[0]:
+        return {"verdict": "blocked", "reason": "present at the first timepoint",
+                "detail": f"first seen at {t}, the earliest observation there is. An arrival "
+                          f"needs an earlier timepoint to have been without it."}
+    earlier = sorted({f"{tt} {ff}" for tt, ff in present if tt < t and ff in prior})
+    if earlier:
+        return {"verdict": "blocked", "reason": "seen earlier",
+                "detail": f"present at {', '.join(earlier)}, before {t}"}
+
+    here = [f for f in sorted(observed) if (t, f) in present]
+    if not here:
+        where = sorted({ff for tt, ff in present if tt == t})
+        return {"verdict": "blocked", "reason": "not in the observed compartment",
+                "detail": f"first present at {t} in {', '.join(where)}, and a recipient is "
+                          f"looked for in {', '.join(sorted(observed))}"}
+    for f in here:
+        others = sorted({ff for tt, ff in present if tt == t and ff in prior and ff != f})
+        if not others:
+            prev_t = max(tt for tt in prior_times if tt < t)
+            prev = [r for r in obs_rows if r["timepoint"] == prev_t
+                    and r.get("compartment", "") in prior]
+            prev_state = ("partial" if any(r.get("state") == "partial" for r in prev) else
+                          "absent" if any(r.get("state") == "absent" for r in prev) else
+                          "undetermined" if prev else "not observed")
+            lam = max([float(r["lam"]) for r in prev
+                       if str(r.get("lam", "")).replace(".", "", 1).replace("-", "", 1).isdigit()],
+                      default=None)
+            tier = "A" if prev_state == "absent" else "B"
+            d = (f"present at {t} in {f}, {prev_state} at {prev_t}"
+                 + (f" (\u03bb {lam:.2f})" if lam is not None else "")
+                 + f", so tier {tier} if a donor supports it")
+            if donor_rows is not None:
+                dpres = {(r["timepoint"], r.get("compartment", "")) for r in donor_rows
+                         if r.get("state") == "present"}
+                before = sorted({f"{tt} {ff}" for tt, ff in dpres if tt < t and ff in prior})
+                if before:
+                    return {"verdict": "candidate", "reason": "recipient gates pass",
+                            "detail": d + f"; donor present at {', '.join(before)} (directed)"}
+                if any(tt == t for tt, _ in dpres):
+                    return {"verdict": "candidate", "reason": "recipient gates pass",
+                            "detail": d + "; donor appears the same day (unresolved direction)"}
+                return {"verdict": "blocked", "reason": "no donor evidence",
+                        "detail": d + "; but the partner segment was never present earlier or "
+                                      "that day, so there is no direction to give"}
+            return {"verdict": "candidate", "reason": "recipient gates pass",
+                    "detail": d + "; donor side is not in this bundle"}
+    f = here[0]
+    others = sorted({ff for tt, ff in present if tt == t and ff in prior and ff != f})
+    return {"verdict": "blocked", "reason": "same day in another compartment",
+            "detail": f"present at {t} in {f} and in {', '.join(others)} the same day, so an "
+                      f"import cannot be told from a transfer"}
+
 def main(argv=None):
     args = parse_args(argv)
     det = args.detect
@@ -327,7 +421,7 @@ def main(argv=None):
 
     evs = ev[ev["contig_1"].isin(cset) | ev["contig_2"].isin(cset)]
     seg_of, states = {}, {}
-    insitu = []
+    insitu, excluded_events = [], []
     if args.call_dir:
         sg = read_tsv(os.path.join(args.call_dir, "segments.tsv"))
         if not sg.empty:
@@ -350,14 +444,18 @@ def main(argv=None):
             if not st.empty:
                 states = {s: g.drop(columns="segment_id").to_dict("records")
                           for s, g in st.groupby("segment_id")}
-        ie = read_tsv(os.path.join(args.call_dir, "insitu_events.tsv"))
-        if not ie.empty:
-            cols = [c for c in ie.columns
+        def touching(df):
+            if df.empty:
+                return []
+            cols = [c for c in df.columns
                     if "contig" in c or "segment" in c or "recipient" in c or "donor" in c]
-            m = pd.Series(False, index=ie.index)
+            m = pd.Series(False, index=df.index)
             for c in cols:
-                m |= ie[c].isin(cset)
-            insitu = ie[m].to_dict("records")
+                m |= df[c].isin(cset)
+            return df[m].to_dict("records")
+
+        insitu = touching(read_tsv(os.path.join(args.call_dir, "insitu_events.tsv")))
+        excluded_events = touching(read_tsv(os.path.join(args.call_dir, "insitu_excluded.tsv")))
 
     # ── samples ──────────────────────────────────────────────────────────────────────────────
     sheet = read_tsv(args.samples)
@@ -409,6 +507,12 @@ def main(argv=None):
             "contig": ({r["contig"]: {k: v for k, v in r.items() if k != "contig"}
                         for r in cc[cc["contig"].isin(cset)].to_dict("records")} if not cc.empty else {}),
         }
+
+    all_comp = {x for x in sheet["compartment"] if x}
+    observed = [x for x in re.split(r"[,\s]+", args.observed) if x] or sorted(all_comp)
+    prior = [x for x in re.split(r"[,\s]+", args.prior) if x] or sorted(all_comp)
+    warn(f"recipients looked for in {', '.join(observed)}; "
+         f"seen-before counts in {', '.join(prior)}")
 
     samples = []
     for r in sheet.itertuples():
@@ -560,6 +664,37 @@ def main(argv=None):
                                           args.min_mapq, args.max_depth_reads)
             tracks.append(tr)
 
+        # why each segment is, or is not, an in situ event
+        called = {r.get("event_id") for r in insitu}
+        exc_of = {}
+        for r in excluded_events:
+            exc_of.setdefault(r.get("event_id"), r)
+        for x in segs:
+            sid = x["segment_id"]
+            if not sid:
+                x["verdict"] = {"verdict": "no_evidence", "reason": "no segment",
+                                "detail": "the call built no segment for this event"}
+                continue
+            if x["event_id"] in called:
+                mine = [r for r in insitu if r.get("event_id") == x["event_id"]]
+                role = ("recipient" if any(r.get("recipient_contig") == contig for r in mine)
+                        else "donor")
+                m = mine[0]
+                x["verdict"] = {"verdict": "called", "reason": f"in situ event ({role})",
+                                "detail": f"tier {m.get('tier', '?')}, {m.get('direction', '')}, "
+                                          f"at {m.get('timepoint', '')}"}
+                continue
+            if x["event_id"] in exc_of:
+                r = exc_of[x["event_id"]]
+                x["verdict"] = {"verdict": "blocked",
+                                "reason": f"filtered: {r.get('reason', 'unknown')}",
+                                "detail": "insitu_excluded.tsv kept this event out of the call"}
+                continue
+            partner_seg = seg_of.get((x["event_id"], x["partner"]), "")
+            x["verdict"] = segment_verdict(
+                states.get(sid, []), observed, prior,
+                states.get(partner_seg) if partner_seg in states else None)
+
         out_contigs.append({
             "contig": contig,
             "length": L,
@@ -589,6 +724,8 @@ def main(argv=None):
         "samples": samples,
         "contigs": out_contigs,
         "insitu_events": insitu,
+        "insitu_excluded": excluded_events,
+        "compartments": {"observed": observed, "prior": prior},
         "timecourse": timecourse,
     }
     with open(args.out, "w") as fh:
