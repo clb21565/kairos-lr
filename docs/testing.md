@@ -12,6 +12,13 @@ HPC only once those pass. Each tier answers a different question.
 | 4 real subset | HPC | one real catalogue + ~6 samples | runtime, memory, sanity of counts on real data | hours–1 day |
 | 5 full study | HPC | the influent/effluent year | in situ calls vs the 240903 R results | days |
 
+Tiers 0 and 1 run in CI on every push and pull request
+(`.github/workflows/test.yml`): the unit tests on Python 3.12 and 3.13, and the simulated
+study **started from a directory outside the repo**, which is how a rule that resolves one of
+the repo's own scripts against the run directory gets caught. The spike-in benchmark runs
+weekly and on demand. Tiers 2-5 stay on the HPC. `.github/envs/ci.yml` is the environment CI
+uses and works locally too.
+
 ## Tier 0: unit tests (local)
 
 ```bash
@@ -21,6 +28,8 @@ python -m pytest tests/
 - `tests/test_build_features.py` checks how breakpoints are refined: a reverse-strand partner,
   a segment that runs to the contig end, breakpoints merged across partners, empty-site
   sequences, and flanks that overlap another region.
+- `tests/test_count_threads.py` checks that `count_features.py --threads` writes the same bytes as
+  one process, and that a killed worker is an error rather than a hang.
 - `tests/test_call.py` checks the detection limit (Poisson threshold) and the in situ rules:
   - tier A vs B;
   - unresolved direction;

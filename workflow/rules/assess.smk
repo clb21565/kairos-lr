@@ -11,6 +11,8 @@
 #   THREADS, DET, SAMPLES, ASSESS, count_features
 # ─────────────────────────────────────────────────────────────────────────────
 
+import os
+
 ASM = "results/assess"
 SHORT_TYPES = {"short_pe", "short_se"}
 
@@ -38,6 +40,10 @@ def aligner_index(wc):
 # SBR deep (2026-12-13, 1.17 GB catalogue, 6-23 GB gz read files): strobealign align jobs
 # peaked at 21.4-21.6 GiB against a 12 B/bp request (21.7 GiB); one was OOM-killed at 21.6 GiB.
 # Short-read align now requests 20 B/bp (~31 GB here, 2x on the retry).
+# SBR deep 2026-12-28 (sbr_greedy, a smaller catalogue): that formula fell to the 16 GB floor
+# and the 2 x 23.3 GB gz sample was OOM-killed at 15.6 GiB (25 min) and 31.2 GiB (28 min).
+# The output strobealign buffers depends on the reads, not the catalogue, so its request
+# also gets 1 MB per MB of read files (~63 GB for that sample, 2x on the retry).
 SORT_THREADS = 4
 SORT_MEM_MB = int(config["sort_mem_mb"])   # per sort thread
 # Where samtools sort writes its temp files (about the size of the final BAM). Default: next
@@ -73,7 +79,10 @@ def align_mem(wc, input, attempt):
         bpb = 12
     else:
         bpb = 20                         # strobealign: see SBR deep note above
-    return _mem(bpb, SORT_THREADS * SORT_MEM_MB + 4000)(wc, input, attempt)
+    extra = SORT_THREADS * SORT_MEM_MB + 4000
+    if read_type(wc) in SHORT_TYPES and ASSESS["short_aligner"] == "strobealign":
+        extra += sum(os.path.getsize(r) for r in input.reads) / 1e6
+    return _mem(bpb, extra)(wc, input, attempt)
 
 
 rule index_strobealign:
@@ -187,11 +196,13 @@ rule count_features:
         junctions=lambda wc, input: f"--junctions {input.junctions}" if ASSESS["second_pass"] else "",
         classes=lambda wc, input, output: (f"--junction-loci {input.loci[0]} --out-classes {output.classes[0]}"
                                            if JCLASS else "")
+    threads: THREADS
     conda:
         "../envs/python.yaml"
     shell:
         "python {count_features}"
         " --bam {input.bam}"
+        " --threads {threads}"
         " --sample {wildcards.sample}"
         " --read-type {params.read_type}"
         " --breakpoints {input.breakpoints}"

@@ -37,7 +37,7 @@ fi
 : "${PYENV:?no env with mappy + pysam + pandas under .snakemake/conda; set PYENV}"
 SCRIPTPY=$PYENV/bin/python
 if [ -z "$TOOLPY" ]; then
-    "$SCRIPTPY" -c "import yaml" 2>/dev/null || { echo "no python with pandas + pysam + yaml: submit from the snakemake env" >&2; exit 1; }
+    "$SCRIPTPY" -c "import yaml" 2>/dev/null || { echo "the slice tool needs a python with pandas + pysam + yaml: activate kairos-lr, python -m pip install pysam if it is missing, and resubmit from that shell" >&2; exit 1; }
     TOOLPY=$SCRIPTPY
 fi
 echo "tool: $TOOLPY   scripts: $SCRIPTPY"
@@ -55,7 +55,8 @@ for step in $STEPS; do
         "$TOOLPY" "$REPO/tools/slice_run.py" make --catalogue-name "$CATALOGUE_NAME" --samples "$SAMPLES" \
             "${ARGS[@]}" --random-unique "${RANDOM_UNIQUE:-0}" --random-shared "${RANDOM_SHARED:-0}" \
             --pad "${PAD:-5000}" --threads "$THREADS" --out "$OUT" ;;
-    count)  "$TOOLPY" "$REPO/tools/slice_run.py" count --slice "$OUT" "${CFG[@]}" --python "$SCRIPTPY" ;;
+    count)  "$TOOLPY" "$REPO/tools/slice_run.py" count --slice "$OUT" "${CFG[@]}" --python "$SCRIPTPY" \
+            --threads "$THREADS" ;;
     verify) "$TOOLPY" "$REPO/tools/slice_run.py" verify --slice "$OUT" ;;
     call)   "$TOOLPY" "$REPO/tools/slice_run.py" call --slice "$OUT" "${CFG[@]}" --python "$SCRIPTPY" ;;
     verify-calls) "$TOOLPY" "$REPO/tools/slice_run.py" verify-calls --slice "$OUT" "${CFG[@]}" ;;

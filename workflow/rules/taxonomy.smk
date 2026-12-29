@@ -32,7 +32,7 @@ rule reuse_contig_taxonomy:
     conda:
         "../envs/python.yaml"
     shell:
-        "python tools/subset_taxonomy.py {input.table} {input.fa} {output}"
+        "python {subset_taxonomy} {input.table} {input.fa} {output}"
 
 
 rule taxonomy_contigs:

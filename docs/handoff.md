@@ -117,6 +117,33 @@ paper in Q1 2027, (3) in parallel, scale to the plant-wide catalogue.
 
 ## Open issues and known limits
 
+- **An `unresolved` event's tier depends on which side is `segment_1`**
+  ([#5](https://github.com/clb21565/kairos-lr/issues/5), found 2026-12-21). `call_group` keeps
+  one row per (event, timepoint), and when both orientations qualify as unresolved it keeps the
+  first and skips the second, so `tier` and `prev_state` come from `segment_1`'s prior state
+  alone. An event whose `segment_1` was `undetermined` upstream and whose `segment_2` was
+  `absent` is reported tier B, although the other orientation is tier A. Directed events are
+  unaffected (a directed call already wins, and its orientation is set by the donor's prior
+  presence). ~~The error can only lower a tier, **so the Aalborg West 102 are all genuine
+  tier A**; what may be undercounted is how many of the 18,294 tier B events are really A.~~
+  ~~Suggested fix: pick the orientation with the stronger prior state (absent > partial >
+  undetermined > not_observed), since an unresolved event's labels carry no directional claim.~~
+  **Both struck 2026-12-28** — the error goes both ways and the suggested fix would have made
+  it worse. See "2026-12-28, an independent review of insitu.py" below. 51 of the 102 are
+  unresolved, so this is live in that run.
+- **A resolved ambiguous host can stop being discordant with the donor**
+  ([#6](https://github.com/clb21565/kairos-lr/issues/6), found 2026-12-22). The lineage filter
+  runs before `--ambiguous-host` and compares *contigs*; when resolve then names the host at a
+  shallower rank, that rank can agree with the donor or stop short of where they differ, and the
+  event is still reported with its tier. `recipient_host_relation` holds the answer and no code
+  reads it (`drop` tests the consensus depth only). Reproduced end to end: recipient
+  *Agitococcus*, donor *Pseudomonas* (discordant at order, so the event passes the filter), the
+  donor itself a candidate host for the recipient's junction, consensus *Gammaproteobacteria* --
+  kept at tier A with `recipient_host_relation unresolved`. Only ambiguous events that resolve
+  are affected, so on Aalborg West this is live for the 13 tier A events at a shared recipient
+  junction. Unlike #5 the error keeps an event that should go, rather than lowering a tier.
+  Preferred fix in the issue: a `--host-relation discordant|any` flag defaulting to `discordant`,
+  with `event_cards.py` flagging it beside `shallow discordance`.
 - **get_hgt filters that are documented but not applied:** the criterion-2 docstring says
   internal regions only, and `--min-region-len 1000` is parsed but never used. Decide whether
   they are rules; if so, apply them in one place both branches use.
@@ -289,13 +316,28 @@ reported as a transfer without the two checks below.
    Myxococcota classes were placed by `host_consensus` on the **greedy** catalogue
    (`sbr_greedy`). 79 classes rather than 187 is consistent with the run having been built on
    the mmseqs-dereplicated catalogue instead, in which case these class IDs are not the deck's.
-   `cut -f1 results/class_timecourse/patterns.tsv | sort -u | wc -l` and the `CAT` line in
-   `class_tc_*.out`.
+   ~~`cut -f1 results/class_timecourse/patterns.tsv | sort -u | wc -l` and the `CAT` line in
+   `class_tc_*.out`.~~ **Both wrong, corrected 2026-12-28 after they were run.** Column 1 of
+   `patterns.tsv` is `kmer`, not `junction_class` (`tools/class_timecourse.py:186`), so that
+   count is distinct k-mers and says nothing about classes — it returned 4339. And
+   `class_timecourse.sh` never echoes `CAT`: it is a shell variable (line 51) printed nowhere,
+   so there is no `CAT` line in any log. The checks that do answer it:
+
+       awk -F'\t' 'NR>1 && $3=="junction"{print $2}' results/class_timecourse/patterns.tsv \
+           | sort -u | wc -l
+       grep -h -E 'class_timecourse: |not in --fasta|already built' logs/class_tc_*.out | sort -u
+
+   The second is `cmd_make`'s stderr — `N classes, M breakpoints, …` — and a catalogue mismatch
+   also surfaces there as `contigs not in --fasta`. If both are ambiguous, compare the contigs
+   `patterns.tsv` gives for `JC0043729` against the contigs each catalogue's
+   `junction_classes.tsv` + `breakpoints.tsv` give for that id: the same class id can exist in
+   both catalogues and name different junctions.
 2. *Time, or depth?* The deep ML libraries are ~36 Gbp against ~5 Gbp for the regular ones. Deep
    ML sits at both 2020-03-20 and 2020-04-10, which is what makes the test survivable at all —
    but if JC0043729's 5 late reads are concentrated in `DEEP_2020-04-10_ML`, "appeared" means
    "was sequenced deeper". Read `junction_per_10M` per sample in `timecourse.tsv`, not the raw
-   counts.
+   counts. **CLOSED 2026-12-28: it is not a depth artefact** — and the influent rows the ML-only
+   report never counted say something worse. See "2026-12-28, JC0043729 read per sample" below.
 
 **What this means for the paper.** On present evidence the SBR series cannot demonstrate HGT
 *during* the sampled weeks: the elements are already in place at t0 and the libraries are too
@@ -585,6 +627,24 @@ and `.tests/sim`), and put all four back. Then, before restarting the driver:
 --cleanup-metadata results/assess/AAAS11/AAAS11.{breakpoint,empty_site,contig,junction_class}_counts.tsv`
 and a `-n` dry run that must not list `count_features` for AAAS11.
 
+**`count_features.py` runs in parallel (2026-12-22).** `--threads N` (the rule's threads: 16 in the
+SLURM profile, `threads` elsewhere) hands chunks of breakpoints, classes, empty sites and contigs
+to N processes, each with its own BAM handle. The counting functions are unchanged and results go
+back in input order, so the tables are byte-identical to one process's: checked against the old
+script on every `.tests/sim` and `.tests/spikein` BAM and on 2,000 synthetic long-read breakpoints
+(25.3 s before, 13.6 s with 2 processes on 2 CPUs). `mean_read_len` depends on which 100,000 reads
+come first, so workers return their read lengths in order. A worker killed for memory raises
+`BrokenProcessPool` at once instead of hanging until the time limit. **Timed on the Aalborg
+West slice (job 4275679, 16 CPUs): `count` about 10 min for both samples against 2 h 57 m on one,
+`verify` identical on every table.** Minutes for breakpoints / classes / empty sites / contigs:
+AAI9 1.3 / 0.9 / 0.1 / 0.7, AAAS11 2.1 / 1.9 / 0.2 / 2.3. That is more than 16x, so something
+besides the CPUs helped (cached files or a quieter disk are guesses). Scaled up from the slice, a
+full recount should take 1-2 h for AAI9 and 3-4 h for AAAS11: an estimate, not a measurement.
+Memory at full size is not measured either; the profile's 32 G is a guess. Each feature still
+makes its own BAM lookups, so long reads are decoded many times over; one pass per contig would
+fix that but is not worth the rewrite at these times. The rule changed, so Snakemake may want to recount finished samples: do a
+`-n` first, and use `--rerun-triggers mtime` to keep finished counts.
+
 **The full Aalborg West run finished (2026-12-20) and made in situ calls** (its call directory is
 `results/call_aalborg_w`, NOT `results/call`, which holds the SBR result), so a slice can now be
 checked at the level that matters: `slice_run.py call` runs `insitu.py` after `detect_state.py`
@@ -708,9 +768,269 @@ drawn in the wrong coordinates. Run:
     prokka --outdir regions/PROKKA --prefix regions --kingdom Bacteria --cpus 8 regions/regions.fa
     python tools/region_genes.py --regions regions/ --prokka regions/PROKKA --out regions/genes.html
 
+**How many ambiguous events survived resolve on Aalborg West is not on the record** -- only
+the 6,343 removed are. It is in the run's stderr, or one pass over `insitu_events.tsv` counting
+rows with `recipient_junction_contigs > 0` and (`recipient_junction_repeat` or
+`recipient_junction_discordant > 0`). Worth having beside #6, which applies to exactly those rows.
+
 **Not yet checked.** Whether the 51 directed tier A events survive reading individually; whether
 their recipients concentrate in a few contigs (5,239 recipient contigs over 18,396 events means
 they do not in general); and the `unrefined` 31,283, which `--unrefined keep` would let through.
+
+## 2026-12-22, get_hgt's rank rule and lineage parsing were wrong; CI added
+
+An audit of the branch ran the suite (273 pass), `run_sim.py` and `run_spikein.py` (9/9
+planted events), and then went at `scripts/get_hgt-v2.py`, which **no test had ever
+executed**: both integration tests skip taxonomy (`gtdb_db` empty), so criteria 1 and 2, the
+union-find grouping and the donor-recipient annotation never ran outside a real HPC job. Two
+defects were sitting there.
+
+**1. A pair was counted at several ranks at once.** `hgt_levels` compared each rank only with
+the rank immediately above it, so a pair diverging at phylum but sharing a *class name* was
+counted again at order. The README's claim -- "the most inclusive taxonomic rank at which
+discordance occurs" -- was not what the code did, and the per-rank counts in `.hgt/` were
+inflated by an unknown amount. `insitu.py`'s `lineage_relation` had the rule right all along,
+which is why the two never agreed. Now `discordance_rank()` walks d->s and places each pair at
+the first rank where both are named and differ, stopping at the first unnamed rank, exactly as
+`insitu.py` does. `tests/test_get_hgt.py::test_discordance_rank_matches_insitu` pins the two
+implementations together so they cannot drift again.
+
+**Expect the per-rank counts to fall**, for two reasons: no more double counting, and a pair
+whose lineages run out above a rank is no longer counted below it. Anything quoted from
+`.hgt/` before 2026-12-22 has to be regenerated. The union-find grouping runs on `allHGT2`,
+so group sizes change too -- possibly relevant to the shelved "exploding groups" issue, since
+some of those edges were double-counted ranks.
+
+**2. GTDB names were being mangled in the report.** `read_taxonomy` stripped rank prefixes with
+`r"[a-z]_" -> ""`, which also ate a letter out of every GTDB suffix:
+`Myxococcota_A` -> `MyxococcotA`, `Pseudomonas_E` -> `PseudomonaE`, `coli_D` -> `colD`. Both
+sides mangled identically, so *discordance calls were unaffected*; what was wrong is every
+taxon name written into `.hgt/` and the group report -- including the Myxococcota /
+Myxococcota_A distinction the whole SBR reading turns on. Now parsed by rank prefix, which also
+fixes a latent one: an mmseqs lineage that begins with a root / no-rank entry
+(`-_root;d_Bacteria;...`) was split positionally and shifted every name one rank too deep.
+
+Each level's frame now carries a `discordant_rank` column, so the union of the levels still
+says where each row came from (part of the "add the criterion-2 rank to events.tsv" item
+above, not all of it).
+
+**3. Two rules could not run outside the repo root.** `reuse_contig_taxonomy` and
+`derep_catalogue_kmer` called `python tools/...` by a bare relative path, which snakemake
+resolves against the **run** directory (`-d`), not the repo. The invocation in
+`docs/quickstart.md` fails with FileNotFoundError. Both are features Aalborg West depends on
+(`contig_taxonomy` reuse, `derep.tool: kmer`); they worked only because the HPC jobs are
+submitted from the repo root. Now anchored to `TOOLS_DIR` (`workflow.basedir`), like
+`SCRIPTS_DIR`, and guarded by `tests/test_workflow_paths.py`.
+
+**4. CI.** `.github/workflows/test.yml`: unit tests on 3.12 and 3.13, and `run_sim.py` started
+from a directory *outside* the repo, which is what makes point 3 stay fixed. Spike-in weekly.
+`ruff` advisory for now -- note that ruff flags `min_region_len` in `get_hgt-v2.py` as assigned
+and never used, i.e. the documented `--min-region-len` filter, so the lint job would have
+reported that known issue from day one. Still open: `minlen` in `config/config.yaml` is read
+into `MINLEN` in the Snakefile and used by no rule, while the README documents it as
+"minimum ORF/region length considered". Decide whether these two are rules; if so, apply them
+in one place both branches use.
+
+**Not done here:** the three scripts still parse lineages in two places (`get_hgt-v2.py` and
+`insitu.py`). A shared `scripts/lineages.py` is the real fix; the cross-check test is the
+cheap guard until then.
+
+## 2026-12-28, JC0043729 read per sample: CHECK 2 closed, and the influent was never counted
+
+`timecourse.tsv`'s per-sample rows for JC0043729, read while the run of record was launching.
+Two findings: the arrival is **not** a sequencing-depth artefact, and the influent carries the
+junction earlier and at a higher rate than the reactor does, which the `COMPARTMENT=ML` report
+cannot see by construction.
+
+### CHECK 2 is closed: not depth
+
+Only **one** of the five late ML junction reads is in a deep library:
+
+| sample | reads searched | flank | junction |
+|---|---|---|---|
+| SBR_2020-03-31_ML | 35.7 M | 6 | 2 |
+| SBR_2020-04-07_ML | 45.8 M | 5 | 2 |
+| DEEP_2020-04-10_ML | 225.4 M | 14 | 1 |
+
+Four of the five come from ordinary libraries. The strongest single piece of absence evidence
+in the whole series is the deep library at t0: `DEEP_2020-03-20_ML`, **203.0 M reads searched,
+31 flank reads, 0 junction reads**. The table reproduces the recorded summary exactly: early
+flank 45, late flank 62, 5 junction reads in 3 of 11 ML samples.
+
+**A correction to how CHECK 2 was posed.** It said to read `junction_per_10M` rather than raw
+counts. That is not safe *across library types* here: the deep libraries give fewer hits per
+read for flank as well as junction (at 2020-04-10, flank 0.62 per 10M in the deep library
+against 1.75 per 10M in the regular one), so per-10M rates are not comparable between them —
+probably read length or prep, not biology, since exact 31-mer matching scales with read length.
+The flank control *is* comparable, because flank and junction come from the same reads: within
+the deep library the ratio is 1/14 = 0.07 against the pooled late 5/62 = 0.08. Consistent.
+**Normalise by flank, not by library size.**
+
+### The influent carries the junction, earlier, and richer
+
+The report was run `COMPARTMENT=ML`, so only reactor rows were counted. The INF rows:
+
+| sample | reads searched | flank | junction |
+|---|---|---|---|
+| SBR_2020-03-22_INF | 36.0 M | 0 | 1 | <- 9 days before the first ML read
+| DEEP_2020-03-31_INF_10 | 803.8 M | 24 | 4 | <- 10% hospital feed, the day of the first ML reads
+| DEEP_2020-04-03_INF_10 | 274.8 M | 14 | 2 |
+
+**7 junction reads in the influent against 5 in the reactor**, starting earlier, and relative
+to its own host flank the influent rate is higher: ~~4/25 = 0.16 and 2/17 = 0.12~~ **4/24 = 0.17 and 2/14 = 0.14**
+(corrected 2026-12-28: 25 and 17 match no column in the table above it; the tabled flank counts
+are what the k-mer pass produced) against ML's late 5/62 = 0.08. They concentrate in the hospital-sewage-blend samples, which is the study's
+experimental manipulation.
+
+That is the signature of **import with the feed, not transfer inside the reactor** — this file's
+own rule for reading the time course (an element whose junction arrives from outside is
+immigration). JC0043729 was the single candidate holding the null open; it now has a positive
+alternative explanation rather than merely insufficient power. **The SBR null is firmer than it
+was, not weaker.**
+
+### What would settle it, and what this does not establish
+
+- **Per-locus counts.** The counts are summed over a class's loci, so the INF hits and the ML
+  hits may be at different loci of the same class. This is the one check that would settle
+  import against transfer, and it has not been done.
+- The 2020-03-22 INF read has `flank 0` — no host sequence seen in that sample at all — so it
+  carries little on its own. The weight is on the two deep INF samples.
+- **Conditional on CHECK 1**, still unanswered: if the 79 classes were built on `sbr_derep`
+  rather than `sbr_greedy`, JC0043729 may not be one of the deck's Myxococcota classes and none
+  of this is about the right element.
+- The multiple-testing point is unchanged: about 2 hits this good are expected from 79 classes
+  by chance.
+
+The INF series is free to look at — counting is keyed per sample and already done, so only the
+report rebuilds (seconds). Use a different `OUT` or it overwrites the ML `timecourse.txt`.
+**The command below as first written does not work** (found in audit, 2026-12-28): `COUNTS` is
+`$OUT/counts` (class_timecourse.sh:63), so a fresh `OUT` has no counts, and the script rebuilds
+patterns, skips counting and exits 1 at the completeness guard (:200-208). Bring the counts:
+
+    mkdir -p results/class_timecourse_inf
+    cp -al results/class_timecourse/counts results/class_timecourse_inf/counts
+    COMPARTMENT=INF EXCLUDE='SBR_2020-04-10_INF' OUT=results/class_timecourse_inf \
+        REPORT=1 bash benchmarks/sbr_deep/class_timecourse.sh
+
+**The design point this makes.** The SBR series needs INF as a *prior compartment* — the thing
+an element must not have been seen in — and `COMPARTMENT=ML` discards exactly that evidence.
+That is the same argument as `call.order_by: compartment`, which the Aalborg West run already
+does the right way round. It strengthens the publishable negative: the transfers the design was
+meant to catch were not only too shallow to see, the compartment they would arrive from was
+sampled and shows the element coming in.
+
+## 2026-12-28, an independent review of insitu.py: #5 and #6 confirmed, and both are worse
+
+Before launching the SBR run of record (`benchmarks/sbr_deep/final_run.sh`), a fresh agent with
+no prior context was given `scripts/insitu.py`, the repro environment and four neutral questions
+— what decides the tier of a both-unresolved event, in which direction the error goes, what the
+discordance claim rests on after `--ambiguous-host resolve`, and whether the planned run has to
+wait. It was told not to treat this file or the issue tracker as established. Every code claim
+below was then checked against the source by hand; the empirical repros are the agent's.
+
+**Nothing here is fixed in code.** This section is the review's record, not a change log.
+
+### 1. #5 is confirmed, and the direction claim in "Open issues" above was wrong
+
+`call_group` (`scripts/insitu.py:329`) tries the orientations in the fixed order
+`((segment_1, segment_2), (segment_2, segment_1))` and drops the second when both are
+unresolved (`:345-347`). Swapping the two columns of `event_segments.tsv`, with identical state
+data, flips the reported tier — and with it `recipient_contig`, `recipient_segment`,
+`recipient_reads`, `prev_lam`, `prev_p_miss` and `persistence`. It is not only a tier bug: it
+decides which contig the row names as the host.
+
+What was wrong here before: "the error can only lower a tier, so the Aalborg West 102 are all
+genuine tier A". That holds only if `tier` is read as a statement about the *named*
+`recipient_segment`, and that reading contradicts `unresolved`, which says the labels carry no
+directional claim. Read as an event-level claim — which is what "102 tier A in situ events"
+means in a paper — tier A requires that **whichever** side received the element was confidently
+absent beforehand. The review produced an unresolved event reported tier A whose other possible
+recipient was `partial` upstream, i.e. carried earlier evidence, the strongest reason not to
+call tier A, hidden entirely by column order:
+
+```
+UNRESOLVED, one side absent / other side partial at t1:
+  segment_1=S1 -> unresolved A S1 absent
+  segment_1=S2 -> unresolved B S2 partial
+```
+
+So it inflates as well as deflates, and the count is **not invariant under a relabelling of the
+input**, which disqualifies it as a published number whichever reading is preferred.
+
+Directed events are unaffected, and structurally so, not by luck: orientation 1 being directed
+needs `segment_2` present in a prior compartment before `t` (`:335-338`), while orientation 2
+reaching the same `t` needs `recipient_new(segment_2)`, which returns `None` exactly then
+(`:312-313`). At most one orientation can be directed, and the `rows[key]["direction"] ==
+"directed"` guard at `:348` is defensive dead code. **Directed tier-A counts are sound.**
+
+### 2. The fix suggested in #5 is backwards
+
+"Pick the orientation with the stronger prior state" maximises reported tier A on precisely the
+events whose direction is unknown. The defensible rule for an unresolved event is the **weaker**
+side, or reporting both sides and leaving the tier to the reader. There is no `donor_prev_state`
+column today (`:389`, `:480` carry one `prev_state`), so the discarded side is not in the output
+at all. Posted as a correction on the issue, so the wrong fix is not implemented later from the
+issue text.
+
+### 3. #6 is confirmed, and `amb` is scoped too narrowly to fix it as the issue proposes
+
+`recipient_host_relation` is computed at `:588-590` and read nowhere in the pipeline except a
+display table in `tools/insitu_summary.py:93`. The only filter is consensus depth:
+
+```python
+need = RANKS.index(args.host_min_rank) + 1
+drop = amb & (pd.Series(depth, index=out.index) < need)
+```
+
+Beyond the issue: `amb` is `repeat | recipient_junction_discordant > 0` (`:568-570`), but the
+resolve block computes `recipient_host_*` for **every** row. So under the run of record's own
+settings (`lineage_filter: sequence`, `ambiguous_host: resolve`, `host_min_rank: p`): a
+recipient contig with no GTDB assignment gives `lineage_relation unresolved`, the sequence gate
+keeps it, and if the only named candidate host for its junction is the donor's own species the
+event is reported at **tier A with `recipient_host_relation: same`** — an in situ HGT event
+whose resolved host is the donor's species — while the script prints `ambiguous host: 0 events
+have a shared recipient junction`. A `--host-relation` flag scoped to `amb`, as #6 proposes,
+misses this class entirely; scoped to all events it would drop every unclassified recipient,
+undoing what `lineage_filter: sequence` exists for. The scoping is the open design question.
+
+Also noted: there are no `donor_host_*` columns, so symmetric ambiguity on the donor side is
+not measured at all.
+
+### 4. The run did not have to wait, and `final_run.sh` said otherwise
+
+`rule insitu` (`workflow/rules/call.smk:49-66`) consumes only `states.tsv`, `segments.tsv`,
+`event_segments.tsv`, the taxonomy table, the junction tables and detect's FASTA — all outputs
+of detect/assess, none of them touched by editing `scripts/insitu.py`. Alignment and junction
+counting over the 36 Gbp deep libraries do **not** repeat for either defect: re-deriving the
+event table is one Python process over tables already on disk. "Running before they are fixed
+means running twice" (final_run.sh header, benchmarks/sbr_deep/README.md) was true only of a
+minutes-long leaf rule, and is corrected there.
+
+Recoverability from what the run writes, if the fixes land after it:
+
+| defect | recoverable from `insitu_events.tsv`? |
+|---|---|
+| #5 | **No.** Only the arbitrarily chosen side's `prev_state` is written. Recoverable from `states.tsv` in the same call dir, but only by reimplementing the state-combining rule outside the script. |
+| #6 | **Yes.** `recipient_host_relation` is written for every row: `same` is a false positive and can be dropped; `discordant` is sound; `unresolved` is a weakened claim to report as a caveat. Do *not* reduce this to "keep only discordant" — that discards the unclassified recipients the sequence gate exists to rescue. |
+| §3's wider class | **Yes**, same columns, written regardless of `amb`. |
+
+### What this review did NOT establish
+
+- **Whether the Aalborg West 102 actually inflate.** The repros are constructed cases; the real
+  data is on BioCloud and was not read. The honest status of that number is now *unverified in
+  both directions*, not "all genuine". Re-run `rule insitu` after the fix and compare, rather
+  than arguing it either way.
+- Any claim about the SBR result itself. Nothing here touches the power arithmetic or the null.
+
+### To decide, before the fixes are written
+
+1. #5: weaker side, or both sides' `prev_state` as new columns with the tier left alone? (New
+   columns mean `docs/features.md`.)
+2. #6: what is `--host-relation` scoped to, given §3 — all events, or amb plus the `same` case?
+3. Whether `donor_host_*` columns are worth it, or whether the donor side stays unmeasured.
+
+Incidental: `tests/test_get_hgt.py` needs `networkx`, which is in `.github/envs/ci.yml` and
+`workflow/envs/python.yaml` but not `environment.yml`, so it errors in the launcher venv.
 
 ## Working on the code
 
@@ -724,3 +1044,194 @@ they do not in general); and the `unrefined` 31,283, which `--unrefined keep` wo
 - `.gitignore` has `*sh` and `*txt`: use `git add -f` for new shell scripts.
 - Other docs: `docs/testing.md` (test tiers 0–5), `docs/spikein.md` (planted-event benchmark),
   `benchmarks/sbr/README.md`.
+
+## 2026-12-28, CHECK 1 answered: the time course ran on the wrong catalogue
+
+The 2026-12-16 class time course was built on `results/detect/sbr_derep`, the driver's default
+— not on `sbr_greedy`, where `host_consensus` placed the 187 Myxococcota classes the deck
+reports. **The class ids in `results/class_timecourse/` are not the deck's class ids.**
+
+Proven by contig identity, not by inference. `patterns.tsv` gives `JC0043729` three contigs:
+
+    12022_ZYTXN5029K   4681_SMAIH8416T   9906_NJJXB7326T
+
+Joining each catalogue's `junction_classes.tsv` to its `breakpoints.tsv` for that id returns
+those same three contigs for `sbr_derep`, and a single different contig,
+`30234_ETWDT7513P_HS`, for `sbr_greedy`. The id exists in both catalogues and names a
+different junction in each — which is why "79 classes rather than 187" was never diagnostic on
+its own, and why an id alone is not a reference to a junction unless the catalogue is named
+with it.
+
+`cmd_make`'s log line, recovered from `logs/class_tc_*.out`:
+
+    class_timecourse: 80 classes, 443 breakpoints, 74 classes with junction k-mers,
+    4338 distinct k-mers (k=31, >= 12 bp each side; 408 k-mers dropped for spanning classes)
+
+**What this costs, and what it does not.** The deck's 187 Myxococcota classes have never been
+tested across the series: the central mphA/Myxococcota question is open again, not answered in
+the negative. Everything stated about `JC0043729` — the arrival, the five late reads, CHECK 2's
+depth result, the influent-import reading of 2026-12-28 — is about a `sbr_derep` junction, and
+does not transfer to the greedy class of that name. The k-mer counting itself is sound: those
+numbers are real counts at real junctions, correctly attributed to the contigs in
+`patterns.tsv`. What is wrong is which junctions were chosen and what organisms they were
+believed to belong to.
+
+The wider SBR negative does **not** rest on this run. The power ceiling was reached four other
+independent ways on the deep data (elements in place at t0, libraries too shallow to establish
+absence); the time course was the fifth and the only one that is now withdrawn.
+
+**Still open: was the selection coherent at all?** `select_classes` logs how many ids it took
+from `class_hosts.min2.tsv` before `cmd_make` intersected them with the catalogue's class
+table. `grep -h 'classes selected' logs/class_tc_*.out | sort -u`:
+
+- **80 selected** → `class_hosts.min2.tsv` is itself a `sbr_derep` product. The series is then
+  a sound experiment about 80 genuinely Myxococcota-placed derep classes, simply not the
+  deck's, and its null is reportable once relabelled.
+- **187 selected** → greedy ids were looked up in the derep table and the 80 survivors are id
+  collisions. The junctions followed would then carry no host placement at all, and the whole
+  series is void rather than mislabelled.
+
+**The re-run.** `final_run.sh` step 4 rebuilds the junction-class host table on `sbr_greedy`
+for exactly this reason, and prints the array command pointed at it. The series has to be
+re-counted from scratch: `OUT` must be a new directory (`results/class_timecourse_greedy`), or
+the existing `patterns.tsv` is reused and the catalogue silently stays wrong — the
+"k-mers already built in $OUT, reusing them" branch is what makes a stale `OUT` dangerous.
+`CAT=results/detect/sbr_greedy` and `CLASS_HOSTS=` the rebuilt table must both be set.
+
+**Why it was not caught for twelve days.** Nothing in the run recorded its catalogue: `CAT` was
+a shell variable the script never printed, and the first attempt to settle this (2026-12-16)
+asked for a `CAT` line in the logs that could not exist, and for `cut -f1 patterns.tsv`, whose
+column 1 is the k-mer. Both wrong commands were run on 2026-12-28 and returned confident
+numbers (4339 distinct k-mers) that answered nothing. `class_timecourse.sh` now writes its
+catalogue and selection to the log and to `$OUT/provenance.<tag>.txt` (dd0b184).
+
+## 2026-12-28, an audit of the time-course write-up: three defects in the method itself
+
+A session with no hand in the experiment or the write-up checked the report page against the
+code, treating this file as unverified. It confirmed the parameters, the six outcome
+predicates, the flank placement, the sample timeline, the commits and the arithmetic. Three
+findings are about the method and survive the catalogue mistake. None is fixed in code.
+
+**1. `RANK=phylum TAXON=Myxococcota` cannot reach 151 of the 187 classes.** `host_consensus.py`
+writes ONE consensus rank per class, the deepest rank its candidates agree on (`consensus()`,
+:72-84; columns at :171-179) -- there are no per-rank columns. `select_classes`
+(class_timecourse.py:105) filters `ch[rank_col] == "phylum"` BEFORE matching the taxon
+(:110-114). Of the 187 (Polyangia 144, Myxococcota A 36, Polyangiales 7), *Polyangia* carries
+`consensus_rank == "class"` and *Polyangiales* `"order"`: neither passes the rank test. Only the
+36 at phylum rank are selectable. `class_timecourse.sh` documented this invocation as "the 187
+Myxococcota classes" until 103b99b, so the code and its header were both wrong.
+
+**This changes the re-run.** Pointing the series at `sbr_greedy` is necessary and not
+sufficient: with the same defaults it would follow ~36 of 187 and produce a second null about a
+second wrong set. The selection needs to match membership in a lineage at or below the named
+rank, not equality with it. That is the next code change here, ahead of re-counting.
+
+**2. The arrival test's denominator is 74, not 79.** `cmd_report` builds its universe as the
+classes with junction k-mers UNION every class appearing in a counts file
+(class_timecourse.py:287-291). The log says 80 classes built, 74 with junction k-mers, and the
+report says 79 -- so ~5 classes entered on flank reads alone. A class with no junction k-mer
+cannot produce a junction read, so it lands in "never seen at all" by construction: up to 5 of
+that bucket's 7 are an artefact, and the multiple-testing denominator should be 74. Worth a
+line in the report output naming how many classes carry junction k-mers.
+
+**3. The flank control is never tested for uniqueness.** `cmd_make` drops a k-mer only when it
+belongs to more than one (class, kind) pair (:166, :180); nothing tests a flank k-mer against
+the rest of the catalogue. Against this file's own catalogue profile (median 31-mer on 10
+contigs; median contig with 99.75% of its 31-mers elsewhere), a flank read may mean "some contig
+carrying this sequence was present" rather than "this host was". Every rate in the time-course
+analysis rests on it: 5/62, the 3.6 expected early reads, p ~ 0.03, 4/24, 1/14. The error
+direction is not obvious -- an inflated flank makes the host look better covered, which makes an
+absent junction look more like absence than it is, i.e. it flatters arrival calls.
+
+Smaller corrections the audit forced, applied above and on the report page: the influent rate
+denominators; the broken `COMPARTMENT=INF` command; `DEEP_2020-03-31_INF_hosp` is recorded in
+`runs.tsv` as "Reactor 0 10%_FEED (hospital; check)" and must not be described as neat hospital
+sewage; the read-length explanation for the deep libraries' lower per-10M flank rate is refuted
+by its own arithmetic (deep reads are LONGER, which would raise the per-read hit rate), so that
+difference is unexplained; the "four independent ways" the power ceiling was measured are three,
+since the lambda 22-of-24 and 18-of-24 figures are two readings of one computation; and those
+lambda figures come from the carrier-fraction model this file's unverified list says dies
+silently at shared junctions, which is what the mphA partner junctions are.
+
+The CHECK 1 conclusion stands, with one caveat: it rests on a single class id, and the argument
+is that `CAT` sets `--classes`, `--breakpoints` and `--fasta` from one prefix
+(class_timecourse.sh:158-160), so the class->contig mapping identifies the catalogue. Replicate
+it on a second id when the logs are next in front of you.
+
+Report page (owner-only): https://claude.ai/artifact/5943o7YKLQAKQWbGMVkzvo
+As of 2026-12-28 that page carries METHOD AND STATUS ONLY: the author asked for the withdrawn
+results to be taken out of it, since they are confusing and wrong until the re-run. It quotes
+no number from the 2026-12-16 run, and points here for all of them. THIS FILE IS THE RECORD OF
+THE WITHDRAWN ANALYSIS -- do not assume the page still holds it. Earlier versions of the page,
+which did, are in its version history.
+
+## 2026-12-28, where to pick this up
+
+State at the end of the day. The **run of record is submitted** (`final_run.sh`, after the two
+preflight fixes); nothing below should start until it has finished, because step 4 writes the
+host table the time course needs. Check it with `squeue -u $USER`, `tail -f sbr_final_<job>.out`,
+and read the base-config section of `results/call_deep_final/report/provenance.txt` once it
+starts -- the driver's base layer is an untracked workdir `config.yaml`.
+
+**Do not `git pull` in that checkout while the driver runs.** Bash reads a running script by
+byte offset and `final_run.sh`'s header has changed since it was submitted. Pull when it is done.
+
+### The work, in order
+
+1. **Re-run the class time course properly.** This is the experiment the 2026-12-16 run was
+   supposed to be, and its results are withdrawn, so there is currently NO time-course result.
+   The full runbook, with every output file and how to read a positive, is
+   `benchmarks/sbr_deep/README.md`, "The intended experiment, start to finish". The three
+   commands, for orientation:
+
+       DET=results/detect/sbr_greedy
+       HOSTS=results/call_deep_final/report/class_hosts.sbr_greedy.min2.tsv
+
+       python tools/lineage_classes.py --class-hosts $HOSTS \
+           --taxonomy $DET.assignRes2.tsv --within Myxococcota --min-assigned 2 \
+           --out myxococcota.greedy.ids
+
+       CAT=$DET IDS=myxococcota.greedy.ids OUT=results/class_timecourse_myxo \
+       EXCLUDE='SBR_2020-04-10_INF' sbatch --array=1-23 benchmarks/sbr_deep/class_timecourse.sh
+
+       CAT=$DET IDS=myxococcota.greedy.ids OUT=results/class_timecourse_myxo \
+       EXCLUDE='SBR_2020-04-10_INF' REPORT=1 bash benchmarks/sbr_deep/class_timecourse.sh
+
+   **Use `IDS=`, never `RANK`/`TAXON`** -- the rank filter is the defect that reaches only ~36
+   of the 187 classes. **Check the rank breakdown `lineage_classes.py` prints before counting**:
+   it should total about 187 (Polyangia 144, Myxococcota A 36, Polyangiales 7). It is the
+   cheapest moment to catch a wrong host table or catalogue, and the 2026-12-16 run is what
+   happens when that check is skipped. `OUT` must be a new directory or stale k-mers are reused.
+   Then report INF as well as ML (README), because import with the feed is the live alternative
+   to transfer in the reactor.
+
+2. **Fix `select_classes`** so `--rank`/`--taxon` means membership rather than rank equality,
+   and `class_timecourse.sh`'s defaults stop being a trap. `tools/lineage_classes.py` is the
+   working selection and the reference behaviour; folding it in is the tidy version, not a
+   blocker for step 1.
+
+3. **`insitu.py`, issues #5 and #6.** Both confirmed and both worse than the tracker said. Two
+   decisions are needed from the author before the code is written: whether an unresolved
+   event takes the weaker side's tier or reports both sides as new columns, and what
+   `--host-relation` is scoped to, given that `amb` misses the donor-species case. See "an
+   independent review of insitu.py". Re-deriving afterwards is `--forcerun insitu`, minutes.
+
+4. **The two method limits**, neither fixed and both affecting any time-course result: the
+   flank control is never tested for catalogue-wide uniqueness, and the report's class universe
+   admits classes with no junction k-mers. See "an audit of the time-course write-up".
+
+5. **Long-read Aalborg West** remains the active scientific thread: `tools/region_genes.py` has
+   still not been run on BioCloud over the PROKKA output in `regions/`, and the 51 directed
+   tier A events have not been read one at a time with `event_cards.py`.
+
+### What is true about SBR right now, in one paragraph
+
+The series cannot demonstrate HGT during the sampled weeks: on the deep data the elements are
+already in place at t0 and the libraries are too shallow to establish absence, measured on the
+mphA partner junctions directly (lambda 0.37-1.55 at 22 of 24 against the ~4.7 a confident
+absence needs -- with the caveat that this file's unverified list flags the carrier-fraction
+model at shared junctions). That is the publishable negative about the study design, and the
+argument for long reads. The mphA/Myxococcota question itself is OPEN: it has never been tested
+on the right classes. Nothing from the 2026-12-16 time course belongs in a deck, a talk or a
+draft -- the report page at https://claude.ai/artifact/5943o7YKLQAKQWbGMVkzvo now carries method
+and status only, and the withdrawn numbers stay in this file with their corrections.

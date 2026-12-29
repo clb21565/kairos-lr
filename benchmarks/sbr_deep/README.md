@@ -44,6 +44,41 @@ Outputs go to `results/call_deep` (config `call_dir`), so stage 2's `results/cal
 No planted reads: every call is native. The 4 planted contigs remain in the catalogue so detect
 is reused; ignore events touching `ev0001_*`.
 
+## The run of record (`final_run.sh`)
+
+The command above is the first of seven call dirs this benchmark produced (`results/call_deep`,
+`_derep`, `_derep_ba`, `_derep_pr`, `_greedy`, `_greedy_pr`, `_greedy_seq`), built by layering
+up to four config files, some stages run by hand. Each answered a question — the answers are in
+`docs/handoff.md` — but the catalogue and the counting rule move between them, so none of them
+is a run to quote numbers from. `config_final.yaml` is that stack flattened: the greedy
+catalogue, `shared_junction: pool` with `ambiguous_host: resolve`, and `lineage_filter:
+sequence`. `config_final_strict.yaml` repeats only the `call` stage under the shipped default
+(`block_absent`), so the two differ in the counting rule alone.
+
+    bash benchmarks/sbr_deep/final_run.sh --dry-run    # preflight + snakemake -n
+    bash benchmarks/sbr_deep/final_run.sh --submit     # the whole thing, one driver job
+
+It refuses to start without the greedy catalogue, the reads, or a clean working tree
+(`ALLOW_DIRTY=1` overrides), writes the commit and both configs to
+`results/call_deep_final/report/provenance.txt` before anything runs, then produces
+`insitu_summary`, `call_funnel`, `call_report` (pool against block_absent as a state-change
+table), `taxon_movement` and the Brown pairs under both counting rules.
+
+Two things it deliberately does not do. It does not run the class time course — that is an
+array job, and it is the one piece of SBR compute that genuinely has to be redone, because the
+2026-12-16 series reported 79 classes where the deck has 187 and may have been built on
+`sbr_derep` rather than `sbr_greedy`. Step 4 rebuilds the host table on the right catalogue and
+prints the submission. And it does not fix issues #5 and #6, which touch exactly what this
+config turns on; it warns, but running first is the right order — `rule insitu` consumes only
+detect/assess outputs, so fixing `scripts/insitu.py` later costs one `--forcerun insitu` of a
+few minutes, not another pass over the reads. Until that happens, do not quote unresolved
+tier-A counts from the run (directed ones are unaffected): both issues are worse than the
+tracker says, recorded in `docs/handoff.md` under the 2026-12-28 review.
+
+This run will not change a conclusion. The SBR result is a negative established five
+independent ways, and no catalogue or counting rule reaches the power it would take to
+overturn it.
+
 ## Junction reads without an aligner (`junction_kmers.sh`, `tools/shared_junctions.py`)
 
 `sbatch benchmarks/sbr_deep/junction_kmers.sh` counts reads carrying exact junction k-mers for
@@ -156,3 +191,116 @@ the arithmetic closes at 94 of 94 classes followed. Throughput is about 50k read
 What it cannot do: a class is still not a contig, and a class with few reads on either side of
 the boundary is a coin toss. Read the counts in `timecourse.tsv`, not the count of classes in
 `timecourse.txt`.
+
+## The intended experiment, start to finish (2026-12-28)
+
+The 2026-12-16 series answered a different question than the one asked: it ran on the derep
+catalogue while the Myxococcota classes were placed on the greedy one, and `RANK=phylum` can
+only ever select the classes whose consensus stops AT phylum. Its results are withdrawn
+(docs/handoff.md). This is the run that asks the intended question. Nothing below reuses any
+output of that run; every step writes into a new directory.
+
+**The question.** Of the junction classes of the mphA element that `host_consensus` places
+inside Myxococcota -- at any rank, so Polyangia and Polyangiales count -- does any have no
+junction reads in the first two timepoints and reads later, while its host flank was there from
+the start? That class is the element entering that group during the sampled weeks.
+
+### 0. Prerequisites
+
+The run of record (`final_run.sh`) has finished on the greedy catalogue, so these exist:
+
+    DET=results/detect/sbr_greedy                       # catalogue, classes, breakpoints
+    HOSTS=results/call_deep_final/report/class_hosts.sbr_greedy.min2.tsv   # step 4's table
+
+Check them before anything else; the whole point of this run is that the class ids, the
+sequence and the host placement come from ONE catalogue:
+
+    ls -l $DET.fa $DET.features/junction_classes.tsv $DET.features/breakpoints.tsv \
+          $DET.assignRes2.tsv $HOSTS
+
+### 1. Choose the classes (do NOT use RANK/TAXON)
+
+`select_classes` matches the consensus rank for equality, so `--rank phylum --taxon Myxococcota`
+reaches only the ~36 classes resolved AT phylum and misses the ~151 at class or order rank.
+Select by lineage membership instead and pass the ids:
+
+    python tools/lineage_classes.py \
+        --class-hosts $HOSTS --taxonomy $DET.assignRes2.tsv \
+        --within Myxococcota --min-assigned 2 --out myxococcota.greedy.ids
+
+Membership is read out of the taxonomy, so no taxon name is hardcoded, and a name that occurs
+both inside and outside Myxococcota is refused rather than silently included. Expected output,
+to read BEFORE counting: a line per consensus rank with the classes at it. The deck's figure is
+187 classes (Polyangia 144, Myxococcota A 36, Polyangiales 7) on this catalogue; a total far
+from that means the host table, the taxonomy or the catalogue is not the one it should be.
+`wc -l myxococcota.greedy.ids` is the number of classes the experiment will follow.
+
+### 2. Count (array of 23, ~2 h wall)
+
+    CAT=$DET IDS=myxococcota.greedy.ids OUT=results/class_timecourse_myxo \
+    EXCLUDE='SBR_2020-04-10_INF' sbatch --array=1-23 benchmarks/sbr_deep/class_timecourse.sh
+
+`OUT` must be new: an existing `$OUT/patterns.tsv` is REUSED ("k-mers already built"), which
+would count the old k-mers under a new command line. The log now records `CAT`, the selection
+and the exclusions, and `$OUT/provenance.<tag>.txt` keeps them beside the results.
+
+Check when the array finishes:
+
+    grep -h 'class_timecourse:' logs/class_tc_*.out | sort -u    # classes, breakpoints, k-mers
+    ls results/class_timecourse_myxo/counts/*.tsv | wc -l        # expect 23
+
+### 3. Report both compartments
+
+ML is where a recipient would be; INF is where an immigrant would come from. Run both, into
+separate prefixes, and read them together -- a junction present in the influent before it
+appears in the reactor is import with the feed, not transfer inside it.
+
+    CAT=$DET IDS=myxococcota.greedy.ids OUT=results/class_timecourse_myxo \
+    EXCLUDE='SBR_2020-04-10_INF' REPORT=1 bash benchmarks/sbr_deep/class_timecourse.sh
+
+    cp -a results/class_timecourse_myxo/timecourse.txt \
+          results/class_timecourse_myxo/timecourse.ML.txt
+    COMPARTMENT=INF CAT=$DET IDS=myxococcota.greedy.ids \
+    OUT=results/class_timecourse_myxo EXCLUDE='SBR_2020-04-10_INF' \
+    REPORT=1 bash benchmarks/sbr_deep/class_timecourse.sh
+    mv results/class_timecourse_myxo/timecourse.txt \
+       results/class_timecourse_myxo/timecourse.INF.txt
+
+Reporting into the SAME `OUT` is deliberate here: `COUNTS` is `$OUT/counts`, so a fresh
+directory would have no counts and the script would stop at the completeness guard. Copy the
+first report aside before the second overwrites it, as above.
+
+### 4. What comes out
+
+| file | what it holds |
+|---|---|
+| `timecourse.tsv` | one row per class per sample: `junction`, `flank`, `element`, `reads_searched`, `junction_per_10M`, `timepoint`, `compartment`, `t_index` |
+| `timecourse.ML.txt` / `.INF.txt` | the six outcomes, with every class accounted for, and each arrival listed with its counts |
+| `patterns.tsv`, `kmers.txt` | the k-mers searched, with the class and contig each belongs to |
+| `counts/<sample>.tsv`, `.total` | per-sample counts and reads searched |
+| `provenance.<tag>.txt` | catalogue, host table, selection, compartment, exclusions |
+
+**How to read it.** The headline is the outcome breakdown in `timecourse.ML.txt`, and the
+number that decides whether the experiment had any power is "present early and late": those
+classes were already joined when the series began and these weeks say nothing about them. On
+the deep data the expectation is that most classes land there -- the sampling window opens
+after the biology. A real positive is a class under "appear after timepoint 2 with the host
+already present", and it is only a candidate until:
+
+1. its reads are not concentrated in the two deep ML libraries (read `junction` against the
+   same class's `flank` within each sample; `junction_per_10M` is NOT comparable between deep
+   and regular libraries, which differ in per-read hit rate for flank as well as junction);
+2. the INF report does not show the same junction earlier or at a higher rate relative to its
+   own flank -- that is import with the feed;
+3. per-locus counts show the ML and INF reads at the same locus of the class, not different
+   ones (summed class counts cannot tell these apart);
+4. the count survives multiple testing: at p ~ 0.03 per class, one hit in ~190 classes is what
+   noise produces. Read the counts, not the count of classes.
+
+**Two limits that will still be there.** The flank control is not tested for uniqueness against
+the rest of the catalogue, so a flank read may mean "some contig with this sequence was here"
+rather than "this host was", which flatters an absence. And the report's class universe admits
+classes that have flank k-mers but no junction ones; they cannot produce a junction read and
+land in "never seen at all" by construction, so take the denominator for any multiple-testing
+arithmetic from the `classes with junction k-mers` figure in the `class_timecourse:` log line,
+not from the report's class count.

@@ -1,0 +1,76 @@
+# SBR deep, the run of record: one catalogue, one counting rule, one call dir.
+#
+# The SBR deep analysis was reached through seven call dirs (results/call_deep, _derep,
+# _derep_ba, _derep_pr, _greedy, _greedy_pr, _greedy_seq) built by layering up to four config
+# files, some of them run by hand. Each layer answered a question and the answers are in
+# docs/handoff.md; none of them is a run a methods section can cite, because the catalogue and
+# the counting rule moved between them. This file is the stack that survived, flattened:
+#
+#   config.yaml            the benchmark itself (6 deep samples, ML recipients, discordant)
+#   config_greedy.yaml     the greedy catalogue (sbr_greedy), the one the 187 Myxococcota
+#                          classes and the deck's numbers were placed on
+#   config_greedy_pr.yaml  shared_junction pool + ambiguous_host resolve + host_min_rank p
+#   config_sequence.yaml   lineage_filter sequence, so a pair whose lineages cannot be
+#                          compared is judged by its sequence instead of discarded
+#
+# It supersedes those four for the final run. They stay in the repo: they are the record of
+# what each change did on its own, and config_sequence.yaml's header holds the measurement
+# that justifies the gate.
+#
+#   bash benchmarks/sbr_deep/final_run.sh --submit     # or see that script's header
+#
+# Equivalent by hand, if the stack is preferred:
+#   EXTRA_CONFIG=benchmarks/sbr_deep/config_final.yaml \
+#       sbatch slurm/kairos_driver.sbatch detect assess call
+#
+# WHAT THIS RUN CLAIMS. shared_junction: pool with ambiguous_host: resolve makes the claim
+# taxon-level, not contig-level: a pooled `present` says the junction sequence is in the
+# sample without saying which of up to 228 loci carries it, and resolve then names the taxon
+# those candidate loci agree on (61-83% of shared classes in this catalogue agree at phylum or
+# deeper). That is the one-line result of the whole SBR effort -- on this catalogue a called
+# event cannot usually be pinned to one receiving contig, and the honest claim is about a
+# group of organisms. Pooling supplies the reads, resolve supplies the host.
+#
+# The conservative companion is benchmarks/sbr_deep/config_final_strict.yaml: the same run
+# under the shipped default (block_absent), where a class count can only prevent an `absent`
+# call and never create presence. Run both; `call` is the only stage that repeats, and the
+# difference between them is the honest size of what pooling buys. Reporting the pooled
+# numbers without that comparison would be the one reading of these data that is not defensible.
+#
+# NOT fixed at the time of writing: issues #5 (an unresolved event's tier comes from segment_1
+# alone) and #6 (a resolved ambiguous host can stop being discordant with the donor). Both
+# touch exactly what this config turns on -- #6 applies only to events that resolve. Fix them
+# before this is the run of record, or the run has to be repeated. final_run.sh says so too.
+
+catalogue: results/derep_remap/greedy_n0.2.fa
+catalogue_name: sbr_greedy
+samples: benchmarks/sbr_deep/samples.tsv
+call_dir: results/call_deep_final
+
+# the greedy catalogue is already dereplicated (tools/kmer_derep.py, novelty 0.2); mmseqs
+# containment derep on top of it would be a second, different reduction
+derep:
+  enabled: false
+
+# samtools sort temp files on node-local disk (BioCloud: /tmp = local LVM, ~260 GB free per
+# node); on CephFS the sort stalled and strobealign was OOM-killed (SRR26192775, 2026-12-14)
+align_tmpdir: /tmp/kairos
+
+call:
+  observed_compartments: [ML]   # recipients in mixed liquor: new on 04-10, not seen on 03-20
+  prior_compartments: []        # seen before: ML 03-20 and the influent of 03-31 / 04-03
+  use_taxonomy: true
+
+  # the reads
+  shared_junction: pool         # see the header; config_final_strict.yaml is the companion
+
+  # the host
+  ambiguous_host: resolve
+  host_min_rank: p              # d is every bacterium, so it never counts as placed
+
+  # which pairs are allowed to be events
+  lineage_filter: sequence      # discordant kept 1 event and threw away 30 genuine ones whose
+                                # lineages merely could not be compared; the gate below judges
+                                # those by sequence and removed 5 genome-sharers (handoff.md)
+  max_excess: 2.0
+  overlap_k: 31

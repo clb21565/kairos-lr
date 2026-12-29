@@ -25,7 +25,7 @@
 #
 # or in one task, counting every sample in turn:
 #
-#   sbatch benchmarks/sbr_deep/class_timecourse.sh                 # the 187 Myxococcota classes
+#   sbatch benchmarks/sbr_deep/class_timecourse.sh                 # Myxococcota at PHYLUM rank only
 #   TAXON=Pseudomonadota sbatch benchmarks/sbr_deep/class_timecourse.sh
 #   IDS=my_classes.txt   sbatch benchmarks/sbr_deep/class_timecourse.sh
 #
@@ -50,6 +50,12 @@ cd "${SLURM_SUBMIT_DIR:-$(pwd)}"
 
 CAT=${CAT:-results/detect/sbr_derep}            # the catalogue the classes were built on
 CLASS_HOSTS=${CLASS_HOSTS:-class_hosts.min2.tsv}
+# NOTE (audit, 2026-12-28): RANK is matched for EQUALITY against the class's single consensus
+# rank, before the taxon is matched (tools/class_timecourse.py:105). host_consensus writes the
+# DEEPEST agreeing rank, so a class resolving to Polyangia (class) or Polyangiales (order) is
+# NOT selected by RANK=phylum. Of the 187 Myxococcota classes only the 36 at phylum rank are
+# reachable this way. Fix the selection before re-running: docs/handoff.md, "an audit of the
+# time-course write-up".
 TAXON=${TAXON:-Myxococcota}
 RANK=${RANK:-phylum}
 IDS=${IDS:-}
@@ -139,6 +145,13 @@ for s in $EXCLUDE; do
 done
 
 # ── the k-mers ───────────────────────────────────────────────────────────────
+# Which catalogue the classes came from is the one thing a later reader needs and the logs did
+# not have: the 2026-12-16 series could not be attributed to a catalogue after the fact. Write
+# it both to the log and beside the results, where it outlives the job output.
+printf 'CAT=%s\nCLASS_HOSTS=%s\nTAXON=%s\nRANK=%s\nIDS=%s\nCOMPARTMENT=%s\nEXCLUDE=%s\n' \
+    "$CAT" "$CLASS_HOSTS" "$TAXON" "$RANK" "${IDS:-}" "$COMPARTMENT" "${EXCLUDE:-}" \
+    | tee "$OUT/provenance.$TAG.txt"
+
 if [ -n "$IDS" ]; then
     SELECT=(--ids "$IDS")
 else

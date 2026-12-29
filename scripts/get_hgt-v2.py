@@ -64,49 +64,87 @@ def parse_args():
 # I/O helpers
 # ---------------------------------------------------------------------------
 
+def parse_lineage(lineage) -> list:
+    """An mmseqs --tax-lineage string -> one name per rank (d..s), "" where a rank is missing.
+
+    Ranks are read by their own prefix (d_, p_, ...), never by position: an mmseqs lineage can
+    begin with root / no-rank entries ("-_root;d_Bacteria;..."), and a positional split then
+    shifts every name one rank too deep. GTDB suffixes are kept whole, because they are real
+    distinctions: "p_Myxococcota_A" is Myxococcota_A, a different phylum from Myxococcota.
+    (The previous regex, r"[a-z]_" -> "", turned it into "MyxococcotA" and "Pseudomonas_E"
+    into "PseudomonaE".) Both the mmseqs single-underscore form and raw GTDB "d__" are read.
+
+    This is the same rule as read_lineages() in scripts/insitu.py, so the detect report and the
+    in situ lineage filter read a lineage the same way.
+    """
+    if lineage is None or (isinstance(lineage, float) and pd.isna(lineage)):
+        return [""] * len(LINEAGE_COLS)
+    ranked = {}
+    for part in str(lineage).split(";"):
+        part = part.strip()
+        if len(part) > 2 and part[1] == "_" and part[0] in LINEAGE_COLS:
+            ranked[part[0]] = part[2:].lstrip("_")
+    return [ranked.get(r, "") for r in LINEAGE_COLS]
+
+
 def read_taxonomy(filepath: str, id_col: str) -> pd.DataFrame:
     cols = REGION_TAXONOMY_COLS if id_col == "region" else CONTIG_TAXONOMY_COLS
     df = pd.read_csv(filepath, sep="\t", header=None, names=cols)
-    df["lineage"] = df["lineage"].str.replace(r"[a-z]_", "", regex=True)
-    lineage_split = df["lineage"].str.split(";", expand=True)
-    lineage_split.columns = LINEAGE_COLS[: lineage_split.shape[1]]
-    df = pd.concat([df.drop(columns=["lineage"]), lineage_split], axis=1)
-    return df
+    parsed = pd.DataFrame([parse_lineage(x) for x in df["lineage"]],
+                          columns=LINEAGE_COLS, index=df.index)
+    return pd.concat([df.drop(columns=["lineage"]), parsed], axis=1)
 
 # ---------------------------------------------------------------------------
 # HGT classification
 # ---------------------------------------------------------------------------
-# connor notes: this function will silently fail if taxonomy strings are not consistent, as it expects for each increasing level of taxonomy that the previous ones are identical, but only up to 1 level below. so, if they have same genus names but belong to different families, it give an incorrect result at the genus species level. 
+def _named(s: pd.Series) -> pd.Series:
+    """A rank counts as assigned when it has a name that is not a placeholder."""
+    return s.notna() & ~s.astype(str).isin(["", "None", "nan", "NA", "unclassified"])
+
+
+def discordance_rank(df: pd.DataFrame, suffix_a: str, suffix_b: str) -> pd.Series:
+    """The most inclusive rank (d..s) at which both lineages are named and differ; "" if none.
+
+    The walk stops at the first rank where either side is unnamed: nothing below an unknown
+    rank can be called discordant, because the pair might agree there. This is the rule
+    lineage_relation() in scripts/insitu.py applies, so the detect report and the in situ
+    lineage filter place a pair at the same rank (tests/test_get_hgt.py pins them together).
+
+    The previous implementation compared each rank only against the rank immediately above it,
+    so a pair diverging at phylum but sharing a class *name* was counted again at order. One
+    pair could land in several rank files at once, and the counts per rank were inflated.
+    """
+    rank_of = pd.Series("", index=df.index, dtype=object)
+    undecided = pd.Series(True, index=df.index)
+    for rank in LINEAGE_COLS:
+        a_col, b_col = f"{rank}_{suffix_a}", f"{rank}_{suffix_b}"
+        if a_col not in df.columns or b_col not in df.columns:
+            break
+        both_named = _named(df[a_col]) & _named(df[b_col])
+        differs = both_named & (df[a_col].astype(str) != df[b_col].astype(str))
+        rank_of = rank_of.mask(undecided & differs, rank)
+        undecided = undecided & both_named & ~differs
+    return rank_of
+
+
 def hgt_levels(df: pd.DataFrame, suffix_a: str, suffix_b: str) -> dict:
     """
-    Hierarchical HGT classification at each taxonomic rank.
-    Each level only contains events where all higher ranks agree
-    but this rank differs.
+    HGT classification at each taxonomic rank. Every pair is placed at exactly one rank: the
+    most inclusive one at which the two lineages are both named and differ. A pair that agrees
+    all the way down, or whose lineages run out before they differ, is placed at none.
+
+    Each returned frame carries a discordant_rank column, so the union of the levels still
+    says where each row came from.
     """
-    ranks  = ["d", "p", "c", "o", "f", "g", "s"]
     labels = ["dHGT", "pHGT", "cHGT", "oHGT", "fHGT", "gHGT", "sHGT"]
+    rank_of = discordance_rank(df, suffix_a, suffix_b)
     results = {}
-    for i, (label, rank) in enumerate(zip(labels, ranks)):
-        a_col = f"{rank}_{suffix_a}"
-        b_col = f"{rank}_{suffix_b}"
-        if a_col not in df.columns or b_col not in df.columns:
-            results[label] = pd.DataFrame() #stores an empty dataframe if either column is not in the df. this is a sanity check for a problem that doesn't exist. 
-            continue
-        valid = df[
-            df[a_col].notna() & df[b_col].notna() &
-            (df[a_col] != "None") & (df[b_col] != "None")
-        ]
-        if i == 0:
-            subset = valid[valid[a_col] != valid[b_col]]
-        else:
-            prev = ranks[i - 1]
-            prev_a, prev_b = f"{prev}_{suffix_a}", f"{prev}_{suffix_b}"
-            subset = valid[
-                (valid[prev_a] == valid[prev_b]) &
-                (valid[a_col]  != valid[b_col])
-            ]
-        results[label] = subset.copy()
+    for label, rank in zip(labels, LINEAGE_COLS):
+        subset = df[rank_of == rank].copy()
+        subset["discordant_rank"] = rank
+        results[label] = subset
     return results
+
 
 # ---------------------------------------------------------------------------
 # Union-Find

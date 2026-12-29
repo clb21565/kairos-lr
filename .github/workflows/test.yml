@@ -1,0 +1,111 @@
+# Tier 0 (unit) and tier 1 (simulated study) from docs/testing.md, on every push and PR.
+# Tiers 2-5 stay on the HPC: they need GTDB, real catalogues and SLURM.
+name: tests
+
+on:
+  push:
+    branches: [main, e2e]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"      # Monday 04:17 UTC: the slower spike-in benchmark
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: unit tests (python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.12 is what environment.yml pins; 3.13 is the warning shot for the next bump
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: install
+        run: |
+          python -m pip install --upgrade pip
+          pip install pandas numpy scipy networkx "pysam>=0.22" "mappy>=2.26" \
+            pyyaml pytest pytest-cov
+      - name: pytest
+        run: |
+          python -m pytest tests/ -q \
+            --cov=scripts --cov=tools --cov-report=term-missing:skip-covered
+
+  integration:
+    name: simulated study (started outside the repo)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -leo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: .github/envs/ci.yml
+          cache-environment: true
+      - name: run the simulated study from a directory outside the repo
+        # Starting here, not in the repo, is the point: snakemake -d sets the working
+        # directory for every shell block, so a rule that resolves one of the repo's own
+        # scripts relative to it only fails when the run starts somewhere else. That is the
+        # invocation docs/quickstart.md documents, and it is how the HPC runs drift from it.
+        run: |
+          mkdir -p "$RUNNER_TEMP/run"
+          cd "$RUNNER_TEMP/run"
+          python "$GITHUB_WORKSPACE/.tests/run_sim.py" --outdir "$RUNNER_TEMP/run/sim"
+      - name: keep the run directory when it fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sim-run
+          path: ${{ runner.temp }}/run/sim
+          retention-days: 7
+
+  spikein:
+    name: planted-event benchmark
+    # Slower than the simulated study, and its near-detection-limit scenarios depend on the
+    # draw of reads, so it runs weekly and on demand rather than on every push.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -leo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: .github/envs/ci.yml
+          cache-environment: true
+      - name: run the spike-in benchmark
+        run: python .tests/run_spikein.py --outdir "$RUNNER_TEMP/spikein"
+      - name: keep the run directory when it fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spikein-run
+          path: ${{ runner.temp }}/spikein
+          retention-days: 7
+
+  lint:
+    name: ruff (advisory)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff
+      # Advisory: the inherited scripts carry known style debt, so findings are reported as
+      # annotations on the diff but do not fail the build -- a red mark nobody acts on only
+      # teaches you to ignore red marks. Drop the `|| true` once `ruff check` is clean, and
+      # style regressions start failing the build from then on.
+      - run: ruff check scripts tools tests .tests --output-format=github || true
