@@ -1220,7 +1220,19 @@ byte offset and `final_run.sh`'s header has changed since it was submitted. Pull
    flank control is never tested for catalogue-wide uniqueness, and the report's class universe
    admits classes with no junction k-mers. See "an audit of the time-course write-up".
 
-5. **Long-read Aalborg West** remains the active scientific thread: `tools/region_genes.py` has
+5. **Visualising a contig set.** `tools/contig_tracks.py` writes one small JSON bundle of
+   everything the run knows about a chosen set of contigs -- GC, detect's regions and their
+   criterion-2 level, refined segments, breakpoints and their junction classes, CARD hits,
+   per-sample binned depth from the assess BAMs, junction and empty-site counts, the class
+   time course, and the states.tsv rows -- for the browser page at
+   https://claude.ai/artifact/9V6t178s2EJj3DsKgvHiam (source `~/projects/kairos/pages/`,
+   rebuild with `contig_tracks_build.py`; the page also opens a bundle from disk, so a new
+   bundle needs no republish). **Contigs are selected from the run's own CARD annotation**
+   (carriers of the gene, plus the partners sharing a segment that contains it), deliberately
+   not from the 2024 paper's contig list. Depth exists only for samples that have a BAM, which
+   on SBR is the six deep libraries: the weekly series is k-mer only.
+
+6. **Long-read Aalborg West** remains the active scientific thread: `tools/region_genes.py` has
    still not been run on BioCloud over the PROKKA output in `regions/`, and the 51 directed
    tier A events have not been read one at a time with `event_cards.py`.
 
