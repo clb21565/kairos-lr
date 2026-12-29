@@ -54,3 +54,37 @@ def test_differs_only_and_reason_narrow_the_rows_but_not_the_tallies(tmp_path, c
     assert "1 of 2 rows differ between the two calls (1 printed)" in out
     cv.main([_write(tmp_path), "--reason", "gates pass"])
     assert "EV1" in capsys.readouterr().out
+
+
+def _with_states():
+    b = _bundle()
+    c = b["contigs"][0]
+    c["segments"][0]["segment_id_cmp"] = "SG1c"
+    c["states"] = {"SG1": [{"timepoint": "d1", "compartment": "ML", "state": "present", "n": "14",
+                            "n_left": "7", "n_right": "7", "n_span_own": "2",
+                            "n_span_class": "14", "junction_loci": "9", "lam": "1.20"}]}
+    c["states_cmp"] = {"SG1c": [{"timepoint": "d1", "compartment": "ML", "state": "undetermined",
+                                 "n": "2", "n_left": "2", "n_right": "0", "n_span_own": "2",
+                                 "n_span_class": "14", "junction_loci": "9", "lam": "1.20"},
+                                {"timepoint": "d2", "compartment": "ML", "state": "absent",
+                                 "n": "0", "n_left": "0", "n_right": "0"}]}
+    return b
+
+
+def test_states_show_which_boundary_the_class_supplied(tmp_path, capsys):
+    """A verdict is segment-level and cannot say which end was carried by the class; n_left and
+    n_right can, and that is the difference between present and not."""
+    p = tmp_path / "b.json"
+    p.write_text(json.dumps(_with_states()))
+    cv.main([str(p), "--labels", "pool,strict", "--states", "--brief"])
+    out = capsys.readouterr().out
+    assert "d1 ML" in out and "(7/7)" in out and "(2/0)" in out
+    assert "own=   2 class=  14 x9" in out, "the own-vs-class split is the point of the table"
+    assert "pool no row" in out, "d2 exists in one call only and must not be dropped or aligned wrong"
+
+
+def test_states_are_left_out_unless_asked_for(tmp_path, capsys):
+    p = tmp_path / "b.json"
+    p.write_text(json.dumps(_with_states()))
+    cv.main([str(p), "--brief"])
+    assert "(7/7)" not in capsys.readouterr().out

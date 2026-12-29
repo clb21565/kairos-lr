@@ -18,8 +18,40 @@ import sys
 
 
 def rows(bundle):
-    return [(c["contig"], s) for c in bundle["contigs"]
-            for s in c["segments"] if s.get("segment_id")]
+    return [(c, s) for c in bundle["contigs"] for s in c["segments"] if s.get("segment_id")]
+
+
+def _g(r, k, dash="-"):
+    v = str(r.get(k, "")).strip()
+    return v if v else dash
+
+
+def states_table(contig, seg, la, lb, w):
+    """The two calls' rows for one segment, aligned on (timepoint, compartment).
+
+    The verdicts are segment-level, so they cannot say which end of a segment the class supplied.
+    n_left and n_right can: a segment with its own reads at one boundary and the class's at the
+    other is present under pool and not under block_absent, and that is invisible in n alone.
+    """
+    a = {(r.get("timepoint"), r.get("compartment")): r
+         for r in contig.get("states", {}).get(seg["segment_id"], [])}
+    b = {(r.get("timepoint"), r.get("compartment")): r
+         for r in contig.get("states_cmp", {}).get(seg.get("segment_id_cmp", ""), [])}
+    out = []
+    for k in sorted(set(a) | set(b)):
+        cells = []
+        for tag, r in ((la, a.get(k)), (lb, b.get(k))):
+            if r is None:
+                cells.append(f'{tag:>{w}} no row')
+                continue
+            cells.append(f'{tag:>{w}} {_g(r, "state", "?"):<13}'
+                         f' n={_g(r, "n", "0"):>4} ({_g(r, "n_left", "0")}/{_g(r, "n_right", "0")})'
+                         f' own={_g(r, "n_span_own", "?"):>4}'
+                         f' class={_g(r, "n_span_class", "?"):>4}'
+                         f' x{_g(r, "junction_loci", "?")}'
+                         f' \u03bb{_g(r, "lam", "?")}')
+        out.append(f'  {k[0]} {k[1]:<4} ' + '  |  '.join(cells))
+    return out
 
 
 def main(argv=None):
@@ -30,6 +62,9 @@ def main(argv=None):
     p.add_argument("--reason", default="",
                    help="only rows whose reason, under either call, contains this text")
     p.add_argument("--brief", action="store_true", help="reasons only, no detail lines")
+    p.add_argument("--states", action="store_true",
+                   help="also the two calls' per-timepoint rows: state, n, the two boundary "
+                        "counts, and the segment's own span against its junction class's")
     p.add_argument("--labels", default="A,B",
                    help="what to call the two call dirs, e.g. pool,strict")
     args = p.parse_args(argv)
@@ -43,17 +78,21 @@ def main(argv=None):
 
     shown = 0
     for contig, s in rows(b):
+        cname = contig["contig"]
         va, vb = s.get("verdict") or {}, s.get("verdict_cmp") or {}
         if args.differs_only and not s.get("cmp_differs"):
             continue
         if args.reason and args.reason not in (va.get("reason", "") + vb.get("reason", "")):
             continue
         shown += 1
-        print(f'{contig} {s["segment_id"]} {s["event_id"]}')
+        print(f'{cname} {s["segment_id"]} {s["event_id"]}')
         for tag, v in ((la, va), (lb, vb)):
             print(f'  {tag:>{w}}: {v.get("reason", "-")}')
             if v.get("detail") and not args.brief:
                 print(f'  {"":>{w}}  {v["detail"]}')
+        if args.states:
+            for line in states_table(contig, s, la, lb, w):
+                print(line)
 
     all_rows = rows(b)
     for tag, key in ((la, "verdict"), (lb, "verdict_cmp")):
