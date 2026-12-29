@@ -231,3 +231,30 @@ def test_an_exclude_name_in_neither_sheet_is_reported(tmp_path):
     _, err = _run(tmp_path, "--exclude", "SBR_2020-04-10_INF")
     assert "not in" in err and "SBR_2020-04-10_INF" in err
     assert "right sample sheet" in err, "with no time course, it is probably the wrong sheet"
+
+
+def test_junction_classes_come_only_from_the_selected_contigs(tmp_path):
+    """Keyed on every breakpoint in the run, this reported the whole catalogue's classes."""
+    fd = _mini_run(tmp_path)
+    pd.DataFrame([{"bp_id": "BP1", "contig": "c1", "pos": 5000, "side": "L", "flank_bp": 400},
+                  {"bp_id": "BP9", "contig": "elsewhere", "pos": 10, "side": "R", "flank_bp": 50}]
+                 ).to_csv(fd / "breakpoints.tsv", sep="\t", index=False)
+    pd.DataFrame([{"bp_id": "BP1", "junction_class": "JC1", "status": "shared",
+                   "n_loci": 4, "n_contigs": 3, "n_bps": 2},
+                  {"bp_id": "BP9", "junction_class": "JC_OTHER", "status": "unique",
+                   "n_loci": 1, "n_contigs": 1, "n_bps": 1}]
+                 ).to_csv(fd / "junction_classes.tsv", sep="\t", index=False)
+    b, err = _run(tmp_path, "--timecourse", str(_tc_dir(tmp_path)))
+    assert b["timecourse"]["classes_on_these_contigs"] == 1, \
+        "JC_OTHER belongs to a contig that was not selected"
+    assert "JC_OTHER" not in b["timecourse"]["series"]
+    cls = [x["junction_class"].get("junction_class") for x in b["contigs"][0]["breakpoints"]]
+    assert cls == ["JC1"]
+
+
+def test_an_empty_timecourse_dir_says_so(tmp_path):
+    _mini_run(tmp_path)
+    empty = tmp_path / "nothing"
+    empty.mkdir()
+    _, err = _run(tmp_path, "--timecourse", str(empty))
+    assert "nothing to read" in err and "has the series been run" in err

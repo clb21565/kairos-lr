@@ -314,12 +314,16 @@ def main(argv=None):
         regions = regions[regions["contig"].isin(cset)]
     pair_rank, group_of = read_hgt_levels(f"{det}.hgt", cat)
     lineage = read_lineages(f"{det}.assignRes2.tsv", cset)
+    # Only the selected contigs' breakpoints: keyed on every breakpoint in the run, this set
+    # became the whole catalogue's junction classes, and the time course below then carried a
+    # series for each of them.
+    bp_ids = set(bps.index[bps["contig"].isin(cset)]) if not bps.empty else set()
     jc = read_tsv(os.path.join(fd, "junction_classes.tsv"))
     jc_of = {}
     if not jc.empty and "bp_id" in jc.columns:
         jc_of = {r.bp_id: {"junction_class": r.junction_class, "status": r.status,
                            "n_loci": r.n_loci, "n_contigs": r.n_contigs, "n_bps": r.n_bps}
-                 for r in jc.itertuples() if r.bp_id in bps.index}
+                 for r in jc.itertuples() if r.bp_id in bp_ids}
 
     evs = ev[ev["contig_1"].isin(cset) | ev["contig_2"].isin(cset)]
     seg_of, states = {}, {}
@@ -387,7 +391,6 @@ def main(argv=None):
                 bams[s] = pysam.AlignmentFile(p)
 
     # counted evidence per sample, restricted to this contig set
-    bp_ids = set(bps.index[bps["contig"].isin(cset)]) if not bps.empty else set()
     es_ids = {x for c in ("empty_site_1", "empty_site_2") if c in evs.columns
               for x in evs[c] if x}
     counts = {}
@@ -476,8 +479,12 @@ def main(argv=None):
                            "samples_counted": counted, "sample_meta": meta_of,
                            "not_counted": [s for s in order if s not in totals],
                            "ignored_counts": ignored, "provenance": prov})
-        warn(f"time course: {len(classes_here)} of this contig set's junction classes are in the "
-             f"run, counted in {len(counted)} of {len(order) or len(totals)} series samples")
+        if not order and not totals:
+            warn(f"time course: nothing to read under {args.timecourse} "
+                 f"(no samples.tsv, no counts/): has the series been run into this OUT?")
+        else:
+            warn(f"time course: {len(classes_here)} of this contig set's junction classes are in "
+                 f"the run, counted in {len(counted)} of {len(order) or len(totals)} series samples")
         if ignored:
             warn(f"  counts present but not in the series sheet, ignored: {', '.join(ignored)}")
         if prov.get("EXCLUDE"):
